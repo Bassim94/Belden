@@ -1,0 +1,53 @@
+{
+  "common": {
+    "appName": "Belden",
+    "loading": "Loading...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "submit": "Submit",
+    "approve": "Approve",
+    "reject": "Reject",
+    "back": "Back",
+    "next": "Next",
+    "search": "Search",
+    "noResults": "No results found"
+  },
+  "auth": {
+    "signIn": "Sign in",
+    "email": "Email",
+    "password": "Password",
+    "phone": "Mobile number",
+    "otpSent": "A verification code has been sent",
+    "otpCode": "Verification code",
+    "signInWithOtp": "Sign in with code",
+    "signInWithPassword": "Sign in with password"
+  },
+  "requests": {
+    "title": "Maintenance requests",
+    "newRequest": "New request",
+    "category": "Category",
+    "subcategory": "Subcategory",
+    "description": "Description",
+    "priority": "Priority",
+    "status": "Status",
+    "requestNumber": "Request number",
+    "preferredVisitTime": "Preferred visit time",
+    "accessInstructions": "Access instructions"
+  },
+  "quotations": {
+    "title": "Quotations",
+    "compare": "Compare quotations",
+    "totalAmount": "Total amount",
+    "vat": "VAT",
+    "warranty": "Warranty",
+    "validity": "Valid until"
+  },
+  "workOrders": {
+    "title": "Work orders",
+    "technician": "Technician",
+    "scheduledDate": "Scheduled date",
+    "confirmCompletion": "Confirm completion",
+    "requestRework": "Request rework",
+    "rateService": "Rate this service"
+  }
+}

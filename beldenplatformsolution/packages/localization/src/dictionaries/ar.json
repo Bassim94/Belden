@@ -1,0 +1,53 @@
+{
+  "common": {
+    "appName": "بيلدن",
+    "loading": "جارٍ التحميل...",
+    "save": "حفظ",
+    "cancel": "إلغاء",
+    "submit": "إرسال",
+    "approve": "موافقة",
+    "reject": "رفض",
+    "back": "رجوع",
+    "next": "التالي",
+    "search": "بحث",
+    "noResults": "لا توجد نتائج"
+  },
+  "auth": {
+    "signIn": "تسجيل الدخول",
+    "email": "البريد الإلكتروني",
+    "password": "كلمة المرور",
+    "phone": "رقم الجوال",
+    "otpSent": "تم إرسال رمز التحقق",
+    "otpCode": "رمز التحقق",
+    "signInWithOtp": "الدخول برمز التحقق",
+    "signInWithPassword": "الدخول بكلمة المرور"
+  },
+  "requests": {
+    "title": "طلبات الصيانة",
+    "newRequest": "طلب جديد",
+    "category": "الفئة",
+    "subcategory": "الفئة الفرعية",
+    "description": "الوصف",
+    "priority": "الأولوية",
+    "status": "الحالة",
+    "requestNumber": "رقم الطلب",
+    "preferredVisitTime": "وقت الزيارة المفضل",
+    "accessInstructions": "تعليمات الدخول"
+  },
+  "quotations": {
+    "title": "عروض الأسعار",
+    "compare": "مقارنة عروض الأسعار",
+    "totalAmount": "المبلغ الإجمالي",
+    "vat": "ضريبة القيمة المضافة",
+    "warranty": "الضمان",
+    "validity": "صالح حتى"
+  },
+  "workOrders": {
+    "title": "أوامر العمل",
+    "technician": "الفني",
+    "scheduledDate": "تاريخ الزيارة",
+    "confirmCompletion": "تأكيد الإنجاز",
+    "requestRework": "طلب إعادة العمل",
+    "rateService": "قيّم الخدمة"
+  }
+}

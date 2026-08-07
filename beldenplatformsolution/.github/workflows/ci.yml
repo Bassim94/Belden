@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-build-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: belden_test
+          POSTGRES_PASSWORD: belden_test_password
+          POSTGRES_DB: belden_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U belden_test -d belden_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://belden_test:belden_test_password@localhost:5432/belden_test?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci-only-access-secret
+      JWT_REFRESH_SECRET: ci-only-refresh-secret
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared packages
+        run: npm run build --workspace packages/shared-types --workspace packages/validation
+
+      - name: Lint
+        run: npm run lint --workspaces --if-present
+
+      - name: Prisma generate
+        run: npm run prisma:generate --workspace apps/api
+
+      - name: Prisma migrate (test db)
+        run: npm run prisma:migrate:deploy --workspace apps/api
+
+      - name: Unit + integration tests (API)
+        run: npm run test --workspace apps/api
+
+      - name: Build all workspaces
+        run: npm run build --workspaces --if-present

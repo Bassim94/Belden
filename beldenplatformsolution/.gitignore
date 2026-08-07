@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Env
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# Testing
+coverage/
+
+# Prisma
+apps/api/prisma/migrations/.tmp
+
+# IDE
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Flutter
+apps/resident-mobile/.dart_tool/
+apps/resident-mobile/.flutter-plugins
+apps/resident-mobile/.flutter-plugins-dependencies
+apps/resident-mobile/.packages
+apps/resident-mobile/build/
+apps/resident-mobile/ios/Pods/
+apps/resident-mobile/android/.gradle/
+apps/resident-mobile/lib/l10n/generated/
+apps/resident-mobile/*.iml
+
+# Docker volumes (local)
+infrastructure/docker/volumes/

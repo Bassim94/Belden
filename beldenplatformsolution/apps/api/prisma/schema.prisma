@@ -1,0 +1,1222 @@
+// Belden Platform — Prisma schema
+// Mirrors docs/database/table-catalogue.md. Read that document for the rationale behind each
+// table before editing this file; keep both in sync.
+//
+// Design note on "actor" reference columns (e.g. changedByUserId, approvedByUserId,
+// raisedByUserId): these are stored as plain indexed String (UUID) columns WITHOUT a Prisma
+// `relation()` back to User. Prisma requires a unique relation name for every relation between
+// the same two models, and a fully-relational graph here (dozens of User references) would
+// make the schema hard to read for little MVP benefit — the application layer resolves the
+// actor by id when needed (e.g. to render "changed by <name>"). Foreign-key *integrity* for
+// these columns is enforced at the application/service layer, not the DB, by design trade-off.
+// Structural relations that drive tenant-scoping and everyday joins (Organization → User,
+// Building → Floor → Unit, Request → Quotation → WorkOrder, etc.) ARE full Prisma relations.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Core / Platform
+// ─────────────────────────────────────────────────────────────────────────
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model Organization {
+  id         String             @id @default(uuid())
+  name       String
+  legalName  String?            @map("legal_name")
+  status     OrganizationStatus @default(ACTIVE)
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @updatedAt @map("updated_at")
+  deletedAt  DateTime?          @map("deleted_at")
+
+  users            User[]
+  propertyManagers PropertyManager[]
+  serviceProviders ServiceProvider[]
+  roles            Role[]
+  auditLogs        AuditLog[]
+  slaPolicies      SlaPolicy[]
+  approvalPolicies ApprovalPolicy[]
+  contracts        Contract[]
+  requests         MaintenanceRequest[]
+
+  @@map("organization")
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum Locale {
+  en
+  ar
+}
+
+model User {
+  id               String     @id @default(uuid())
+  organizationId   String?    @map("organization_id")
+  email            String?    @unique
+  phone            String?    @unique
+  passwordHash     String?    @map("password_hash")
+  fullName         String     @map("full_name")
+  preferredLocale  Locale     @default(en) @map("preferred_locale")
+  status           UserStatus @default(ACTIVE)
+  lastLoginAt      DateTime?  @map("last_login_at")
+  createdAt        DateTime   @default(now()) @map("created_at")
+  updatedAt        DateTime   @updatedAt @map("updated_at")
+  deletedAt        DateTime?  @map("deleted_at")
+
+  organization    Organization?    @relation(fields: [organizationId], references: [id])
+  userRoles       UserRole[]
+  refreshTokens   RefreshToken[]
+  residentProfile ResidentProfile?
+  technician      Technician?
+  notifications   Notification[]
+
+  @@index([organizationId])
+  @@map("user")
+}
+
+model Role {
+  id             String   @id @default(uuid())
+  organizationId String?  @map("organization_id")
+  key            String
+  nameEn         String   @map("name_en")
+  nameAr         String   @map("name_ar")
+  isSystem       Boolean  @default(false) @map("is_system")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  organization    Organization?    @relation(fields: [organizationId], references: [id])
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@unique([organizationId, key])
+  @@map("role")
+}
+
+model Permission {
+  id          String  @id @default(uuid())
+  key         String  @unique
+  description String
+  group       String
+
+  rolePermissions RolePermission[]
+
+  @@map("permission")
+}
+
+model RolePermission {
+  id           String @id @default(uuid())
+  roleId       String @map("role_id")
+  permissionId String @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permission")
+}
+
+enum UserRoleScopeType {
+  ORGANIZATION
+  PROPERTY_MANAGER
+  SERVICE_PROVIDER
+  BUILDING
+  GLOBAL
+}
+
+model UserRole {
+  id        String            @id @default(uuid())
+  userId    String            @map("user_id")
+  roleId    String            @map("role_id")
+  scopeType UserRoleScopeType @map("scope_type")
+  scopeId   String?           @map("scope_id")
+  createdAt DateTime          @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([scopeType, scopeId])
+  @@map("user_role")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  tokenHash String    @map("token_hash")
+  familyId  String    @map("family_id")
+  revokedAt DateTime? @map("revoked_at")
+  expiresAt DateTime  @map("expires_at")
+  userAgent String?   @map("user_agent")
+  ipAddress String?   @map("ip_address")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_token")
+}
+
+enum OtpPurpose {
+  LOGIN
+  STEP_UP
+  VERIFY_CONTACT
+}
+
+model OtpCode {
+  id            String     @id @default(uuid())
+  identifier    String
+  codeHash      String     @map("code_hash")
+  purpose       OtpPurpose
+  expiresAt     DateTime   @map("expires_at")
+  consumedAt    DateTime?  @map("consumed_at")
+  attemptCount  Int        @default(0) @map("attempt_count")
+  createdAt     DateTime   @default(now()) @map("created_at")
+
+  @@index([identifier, purpose])
+  @@map("otp_code")
+}
+
+enum AttachmentOwnerType {
+  REQUEST
+  WORK_ORDER
+  QUOTATION
+  CONTRACT
+  INVOICE
+  COMPLAINT
+}
+
+enum AttachmentKind {
+  IMAGE
+  VIDEO
+  DOCUMENT
+}
+
+enum AttachmentScanStatus {
+  PENDING
+  CLEAN
+  INFECTED
+  SKIPPED
+}
+
+model Attachment {
+  id                 String                @id @default(uuid())
+  ownerType          AttachmentOwnerType   @map("owner_type")
+  ownerId            String                @map("owner_id")
+  fileKey            String                @map("file_key")
+  fileName           String                @map("file_name")
+  mimeType           String                @map("mime_type")
+  sizeBytes          BigInt                @map("size_bytes")
+  kind               AttachmentKind
+  scanStatus         AttachmentScanStatus  @default(PENDING) @map("scan_status")
+  thumbnailKey       String?               @map("thumbnail_key")
+  uploadedByUserId   String                @map("uploaded_by_user_id")
+  createdAt          DateTime              @default(now()) @map("created_at")
+  deletedAt          DateTime?             @map("deleted_at")
+
+  @@index([ownerType, ownerId])
+  @@map("attachment")
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  PUSH
+  SMS
+  WHATSAPP
+}
+
+model NotificationTemplate {
+  id        String              @id @default(uuid())
+  eventType String              @map("event_type")
+  locale    Locale
+  channel   NotificationChannel
+  subject   String?
+  body      String
+
+  @@unique([eventType, locale, channel])
+  @@map("notification_template")
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  READ
+}
+
+model Notification {
+  id                 String              @id @default(uuid())
+  userId             String              @map("user_id")
+  eventType          String              @map("event_type")
+  channel            NotificationChannel
+  payload            Json
+  status             NotificationStatus  @default(PENDING)
+  sentAt             DateTime?           @map("sent_at")
+  readAt             DateTime?           @map("read_at")
+  relatedEntityType  String?             @map("related_entity_type")
+  relatedEntityId    String?             @map("related_entity_id")
+  createdAt          DateTime            @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("notification")
+}
+
+enum SourceApp {
+  ADMIN_WEB
+  PROVIDER_WEB
+  PROPERTY_MANAGER_WEB
+  RESIDENT_MOBILE
+  SYSTEM
+}
+
+/// Append-only. No update/delete path is exposed at the application layer.
+model AuditLog {
+  id             String    @id @default(uuid())
+  userId         String?   @map("user_id")
+  organizationId String?   @map("organization_id")
+  action         String
+  entityType     String    @map("entity_type")
+  entityId       String    @map("entity_id")
+  previousValue  Json?     @map("previous_value")
+  newValue       Json?     @map("new_value")
+  ipAddress      String?   @map("ip_address")
+  userAgent      String?   @map("user_agent")
+  sourceApp      SourceApp @map("source_app")
+  occurredAt     DateTime  @default(now()) @map("occurred_at")
+
+  organization Organization? @relation(fields: [organizationId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([organizationId, occurredAt])
+  @@map("audit_log")
+}
+
+model SystemConfiguration {
+  id          String @id @default(uuid())
+  key         String @unique
+  value       Json
+  description String
+
+  @@map("system_configuration")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Directory
+// ─────────────────────────────────────────────────────────────────────────
+
+enum PropertyManagerStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model PropertyManager {
+  id             String                @id @default(uuid())
+  organizationId String                @map("organization_id")
+  name           String
+  status         PropertyManagerStatus @default(ACTIVE)
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+  deletedAt      DateTime?             @map("deleted_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  buildings    Building[]
+  requests     MaintenanceRequest[]
+  slaPolicies  SlaPolicy[]
+
+  @@index([organizationId])
+  @@map("property_manager")
+}
+
+model Building {
+  id                String    @id @default(uuid())
+  propertyManagerId String    @map("property_manager_id")
+  name              String
+  address           String
+  city              String
+  ownerUserId       String?   @map("owner_user_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  deletedAt         DateTime? @map("deleted_at")
+
+  propertyManager PropertyManager @relation(fields: [propertyManagerId], references: [id])
+  floors          Floor[]
+  requests        MaintenanceRequest[]
+  slaPolicies     SlaPolicy[]
+  contracts       ContractBuilding[]
+
+  @@index([propertyManagerId])
+  @@map("building")
+}
+
+model Floor {
+  id         String    @id @default(uuid())
+  buildingId String    @map("building_id")
+  label      String
+  sortOrder  Int       @default(0) @map("sort_order")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  deletedAt  DateTime? @map("deleted_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  units    Unit[]
+  requests MaintenanceRequest[]
+
+  @@index([buildingId])
+  @@map("floor")
+}
+
+enum UnitType {
+  RESIDENTIAL
+  COMMERCIAL
+}
+
+model Unit {
+  id         String    @id @default(uuid())
+  floorId    String    @map("floor_id")
+  unitNumber String    @map("unit_number")
+  unitType   UnitType  @default(RESIDENTIAL) @map("unit_type")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  deletedAt  DateTime? @map("deleted_at")
+
+  floor       Floor                @relation(fields: [floorId], references: [id], onDelete: Cascade)
+  occupancies Occupancy[]
+  requests    MaintenanceRequest[]
+  contracts   ContractUnit[]
+
+  @@index([floorId])
+  @@map("unit")
+}
+
+model ResidentProfile {
+  id                 String  @id @default(uuid())
+  userId             String  @unique @map("user_id")
+  nationalId         String? @map("national_id")
+  emergencyContact   String? @map("emergency_contact")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("resident_profile")
+}
+
+enum OccupancyRole {
+  PRIMARY
+  SECONDARY
+}
+
+enum OccupancyStatus {
+  ACTIVE
+  ENDED
+}
+
+model Occupancy {
+  id              String          @id @default(uuid())
+  unitId          String          @map("unit_id")
+  residentUserId  String          @map("resident_user_id")
+  role            OccupancyRole   @default(PRIMARY)
+  startDate       DateTime        @map("start_date")
+  endDate         DateTime?       @map("end_date")
+  status          OccupancyStatus @default(ACTIVE)
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+  @@index([residentUserId])
+  @@map("occupancy")
+}
+
+enum ServiceProviderStatus {
+  PENDING_APPROVAL
+  APPROVED
+  SUSPENDED
+  REJECTED
+}
+
+model ServiceProvider {
+  id             String                 @id @default(uuid())
+  organizationId String                 @map("organization_id")
+  legalName      String                 @map("legal_name")
+  status         ServiceProviderStatus  @default(PENDING_APPROVAL)
+  averageRating  Decimal                @default(0) @map("average_rating") @db.Decimal(3, 2)
+  createdAt      DateTime               @default(now()) @map("created_at")
+  updatedAt      DateTime               @updatedAt @map("updated_at")
+  deletedAt      DateTime?              @map("deleted_at")
+
+  organization       Organization       @relation(fields: [organizationId], references: [id])
+  technicians         Technician[]
+  categories           ProviderCategory[]
+  quotationRequests     QuotationRequest[]
+  quotations            Quotation[]
+  workOrders            WorkOrder[]
+  ratings                Rating[]
+  assignedRequests       MaintenanceRequest[]
+  invoices                Invoice[]
+
+  @@index([organizationId])
+  @@map("service_provider")
+}
+
+model ProviderCategory {
+  id                 String @id @default(uuid())
+  serviceProviderId  String @map("service_provider_id")
+  serviceCategoryId  String @map("service_category_id")
+
+  serviceProvider ServiceProvider @relation(fields: [serviceProviderId], references: [id], onDelete: Cascade)
+  serviceCategory ServiceCategory @relation(fields: [serviceCategoryId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceProviderId, serviceCategoryId])
+  @@map("provider_category")
+}
+
+enum TechnicianStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Technician {
+  id                String           @id @default(uuid())
+  serviceProviderId String           @map("service_provider_id")
+  userId            String           @unique @map("user_id")
+  skillTags         String[]         @map("skill_tags")
+  status            TechnicianStatus @default(ACTIVE)
+  createdAt         DateTime         @default(now()) @map("created_at")
+  deletedAt         DateTime?        @map("deleted_at")
+
+  serviceProvider ServiceProvider @relation(fields: [serviceProviderId], references: [id])
+  user            User            @relation(fields: [userId], references: [id])
+  workOrders      WorkOrder[]
+  requests        MaintenanceRequest[]
+
+  @@index([serviceProviderId])
+  @@map("technician")
+}
+
+model ServiceCategory {
+  id                   String   @id @default(uuid())
+  parentId             String?  @map("parent_id")
+  nameEn               String   @map("name_en")
+  nameAr               String   @map("name_ar")
+  defaultSlaPolicyId   String?  @map("default_sla_policy_id")
+  createdAt            DateTime @default(now()) @map("created_at")
+  deletedAt            DateTime? @map("deleted_at")
+
+  parent    ServiceCategory?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children  ServiceCategory[] @relation("CategoryHierarchy")
+  providers ProviderCategory[]
+  requests            MaintenanceRequest[] @relation("RequestCategory")
+  subcategoryRequests MaintenanceRequest[] @relation("RequestSubcategory")
+  slaPolicies         SlaPolicy[]
+  contracts           ContractServiceCategory[]
+
+  @@index([parentId])
+  @@map("service_category")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Maintenance Operations
+// ─────────────────────────────────────────────────────────────────────────
+
+enum RequestPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum RequestSource {
+  RESIDENT_APP
+  ADMIN_WEB
+  PHONE
+  EMAIL
+}
+
+enum RequestStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  MORE_INFO_REQUIRED
+  QUOTATION_REQUIRED
+  QUOTATION_REQUESTED
+  QUOTATION_RECEIVED
+  AWAITING_APPROVAL
+  APPROVED
+  PROVIDER_ASSIGNED
+  VISIT_PROPOSED
+  VISIT_SCHEDULED
+  TECHNICIAN_ASSIGNED
+  TECHNICIAN_DISPATCHED
+  WORK_IN_PROGRESS
+  PENDING_MATERIAL
+  PENDING_EXTERNAL_APPROVAL
+  PENDING_CUSTOMER_CONFIRMATION
+  COMPLETED
+  REWORK_REQUIRED
+  CLOSED
+  CANCELLED
+  REJECTED
+  ESCALATED
+}
+
+model MaintenanceRequest {
+  id                        String          @id @default(uuid())
+  requestNumber             String          @unique @map("request_number")
+  organizationId            String          @map("organization_id")
+  propertyManagerId         String          @map("property_manager_id")
+  buildingId                String          @map("building_id")
+  floorId                   String?         @map("floor_id")
+  unitId                    String          @map("unit_id")
+  residentUserId             String          @map("resident_user_id")
+  serviceCategoryId          String          @map("service_category_id")
+  serviceSubcategoryId       String?         @map("service_subcategory_id")
+  title                      String
+  description                String
+  priority                   RequestPriority @default(MEDIUM)
+  source                     RequestSource   @default(RESIDENT_APP)
+  status                     RequestStatus   @default(DRAFT)
+  preferredVisitWindows      Json?           @map("preferred_visit_windows")
+  accessInstructions         String?         @map("access_instructions")
+  contactPhone               String?         @map("contact_phone")
+  contactName                String?         @map("contact_name")
+  assignedServiceProviderId  String?         @map("assigned_service_provider_id")
+  assignedTechnicianId       String?         @map("assigned_technician_id")
+  slaPolicyId                String?         @map("sla_policy_id")
+  responseDeadline           DateTime?       @map("response_deadline")
+  resolutionDeadline         DateTime?       @map("resolution_deadline")
+  completedAt                DateTime?       @map("completed_at")
+  closedAt                   DateTime?       @map("closed_at")
+  cancellationReason         String?         @map("cancellation_reason")
+  rejectionReason            String?         @map("rejection_reason")
+  escalationReason           String?         @map("escalation_reason")
+  internalNotes               String?         @map("internal_notes")
+  customerVisibleNotes         String?         @map("customer_visible_notes")
+  createdAt                  DateTime        @default(now()) @map("created_at")
+  updatedAt                  DateTime        @updatedAt @map("updated_at")
+  deletedAt                  DateTime?       @map("deleted_at")
+
+  organization      Organization     @relation(fields: [organizationId], references: [id])
+  propertyManager   PropertyManager  @relation(fields: [propertyManagerId], references: [id])
+  building          Building         @relation(fields: [buildingId], references: [id])
+  floor             Floor?           @relation(fields: [floorId], references: [id])
+  unit              Unit             @relation(fields: [unitId], references: [id])
+  serviceCategory    ServiceCategory  @relation("RequestCategory", fields: [serviceCategoryId], references: [id])
+  serviceSubcategory ServiceCategory? @relation("RequestSubcategory", fields: [serviceSubcategoryId], references: [id])
+  assignedServiceProvider ServiceProvider? @relation(fields: [assignedServiceProviderId], references: [id])
+  assignedTechnician      Technician?      @relation(fields: [assignedTechnicianId], references: [id])
+  slaPolicy               SlaPolicy?       @relation(fields: [slaPolicyId], references: [id])
+
+  statusHistory     RequestStatusHistory[]
+  slaTimerEvents    SlaTimerEvent[]
+  slaEvents         SlaEvent[]
+  escalations       Escalation[]
+  complaints        Complaint[]
+  quotationRequests QuotationRequest[]
+  appointments      Appointment[]
+  workOrders        WorkOrder[]
+  invoices          Invoice[]
+
+  @@index([organizationId, status])
+  @@index([buildingId, status])
+  @@index([assignedServiceProviderId, status])
+  @@map("maintenance_request")
+}
+
+/// Append-only.
+model RequestStatusHistory {
+  id                   String   @id @default(uuid())
+  maintenanceRequestId String   @map("maintenance_request_id")
+  previousStatus       String?  @map("previous_status")
+  newStatus            String   @map("new_status")
+  changedByUserId      String   @map("changed_by_user_id")
+  changedByRole        String   @map("changed_by_role")
+  notes                String?
+  sourceApp            SourceApp @map("source_app")
+  ipAddress            String?  @map("ip_address")
+  occurredAt           DateTime @default(now()) @map("occurred_at")
+
+  request MaintenanceRequest @relation(fields: [maintenanceRequestId], references: [id], onDelete: Cascade)
+
+  @@index([maintenanceRequestId])
+  @@map("request_status_history")
+}
+
+model SlaPolicy {
+  id                            String   @id @default(uuid())
+  organizationId                String   @map("organization_id")
+  contractId                    String?  @map("contract_id")
+  propertyManagerId             String?  @map("property_manager_id")
+  buildingId                    String?  @map("building_id")
+  serviceCategoryId             String?  @map("service_category_id")
+  priority                      RequestPriority?
+  responseMinutes                Int?     @map("response_minutes")
+  firstResponseMinutes            Int?     @map("first_response_minutes")
+  quotationRequestMinutes          Int?     @map("quotation_request_minutes")
+  quotationReceivedMinutes         Int?     @map("quotation_received_minutes")
+  quotationApprovalMinutes         Int?     @map("quotation_approval_minutes")
+  providerAssignmentMinutes        Int?     @map("provider_assignment_minutes")
+  schedulingMinutes                Int?     @map("scheduling_minutes")
+  arrivalMinutes                   Int?     @map("arrival_minutes")
+  resolutionMinutes                Int?     @map("resolution_minutes")
+  closureMinutes                   Int?     @map("closure_minutes")
+  warningThresholdPct              Int      @default(80) @map("warning_threshold_pct")
+  createdAt                        DateTime @default(now()) @map("created_at")
+  updatedAt                        DateTime @updatedAt @map("updated_at")
+
+  organization    Organization     @relation(fields: [organizationId], references: [id])
+  contract        Contract?        @relation(fields: [contractId], references: [id])
+  propertyManager PropertyManager? @relation(fields: [propertyManagerId], references: [id])
+  building        Building?        @relation(fields: [buildingId], references: [id])
+  serviceCategory ServiceCategory? @relation(fields: [serviceCategoryId], references: [id])
+  requests        MaintenanceRequest[]
+
+  @@index([organizationId])
+  @@map("sla_policy")
+}
+
+enum SlaTimerEventType {
+  START
+  PAUSE
+  RESUME
+  STOP
+}
+
+enum SlaPauseReason {
+  RESIDENT_INFO
+  CUSTOMER_APPROVAL
+  BUILDING_ACCESS
+  MATERIAL_APPROVAL
+  EXTERNAL_APPROVAL
+}
+
+/// Append-only.
+model SlaTimerEvent {
+  id                    String            @id @default(uuid())
+  maintenanceRequestId  String            @map("maintenance_request_id")
+  stage                 String
+  eventType             SlaTimerEventType @map("event_type")
+  pauseReason           SlaPauseReason?   @map("pause_reason")
+  occurredAt            DateTime          @default(now()) @map("occurred_at")
+  recordedByUserId      String?           @map("recorded_by_user_id")
+
+  request MaintenanceRequest @relation(fields: [maintenanceRequestId], references: [id], onDelete: Cascade)
+
+  @@index([maintenanceRequestId, stage])
+  @@map("sla_timer_event")
+}
+
+enum SlaEventType {
+  WARNING
+  BREACH
+}
+
+/// Append-only.
+model SlaEvent {
+  id                    String       @id @default(uuid())
+  maintenanceRequestId  String       @map("maintenance_request_id")
+  stage                 String
+  type                  SlaEventType
+  occurredAt            DateTime     @default(now()) @map("occurred_at")
+
+  request MaintenanceRequest @relation(fields: [maintenanceRequestId], references: [id], onDelete: Cascade)
+
+  @@index([maintenanceRequestId])
+  @@map("sla_event")
+}
+
+enum EscalationStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+model Escalation {
+  id                   String           @id @default(uuid())
+  maintenanceRequestId String           @map("maintenance_request_id")
+  reason               String
+  raisedByUserId       String           @map("raised_by_user_id")
+  assignedToUserId     String?          @map("assigned_to_user_id")
+  status               EscalationStatus @default(OPEN)
+  resolvedAt           DateTime?        @map("resolved_at")
+  createdAt            DateTime         @default(now()) @map("created_at")
+
+  request MaintenanceRequest @relation(fields: [maintenanceRequestId], references: [id], onDelete: Cascade)
+
+  @@index([maintenanceRequestId])
+  @@map("escalation")
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  REJECTED
+}
+
+model Complaint {
+  id                    String          @id @default(uuid())
+  maintenanceRequestId  String?         @map("maintenance_request_id")
+  raisedByUserId        String          @map("raised_by_user_id")
+  category               String
+  description            String
+  status                 ComplaintStatus @default(OPEN)
+  createdAt               DateTime        @default(now()) @map("created_at")
+
+  request MaintenanceRequest? @relation(fields: [maintenanceRequestId], references: [id])
+
+  @@index([maintenanceRequestId])
+  @@map("complaint")
+}
+
+model Rating {
+  id                 String   @id @default(uuid())
+  workOrderId        String   @unique @map("work_order_id")
+  ratedByUserId      String   @map("rated_by_user_id")
+  serviceProviderId  String   @map("service_provider_id")
+  score              Int
+  comment            String?
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  workOrder       WorkOrder       @relation(fields: [workOrderId], references: [id])
+  serviceProvider ServiceProvider @relation(fields: [serviceProviderId], references: [id])
+
+  @@index([serviceProviderId])
+  @@map("rating")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Quotation & Approval
+// ─────────────────────────────────────────────────────────────────────────
+
+enum QuotationRequestStatus {
+  SENT
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+model QuotationRequest {
+  id                     String                  @id @default(uuid())
+  maintenanceRequestId   String                  @map("maintenance_request_id")
+  serviceProviderId      String                  @map("service_provider_id")
+  status                 QuotationRequestStatus  @default(SENT)
+  invitedByUserId        String                  @map("invited_by_user_id")
+  respondedAt            DateTime?               @map("responded_at")
+  createdAt              DateTime                @default(now()) @map("created_at")
+
+  request         MaintenanceRequest @relation(fields: [maintenanceRequestId], references: [id], onDelete: Cascade)
+  serviceProvider ServiceProvider    @relation(fields: [serviceProviderId], references: [id])
+  quotations      Quotation[]
+
+  @@index([maintenanceRequestId])
+  @@index([serviceProviderId])
+  @@map("quotation_request")
+}
+
+enum QuotationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  REVISION_REQUESTED
+  REVISED
+  APPROVED
+  REJECTED
+  EXPIRED
+  WITHDRAWN
+}
+
+model Quotation {
+  id                        String          @id @default(uuid())
+  quotationNumber            String          @unique @map("quotation_number")
+  quotationRequestId          String          @map("quotation_request_id")
+  maintenanceRequestId        String          @map("maintenance_request_id")
+  serviceProviderId           String          @map("service_provider_id")
+  version                     Int             @default(1)
+  labourCost                  Int             @default(0) @map("labour_cost")
+  materialCost                 Int             @default(0) @map("material_cost")
+  transportationCost           Int             @default(0) @map("transportation_cost")
+  additionalCost                Int             @default(0) @map("additional_cost")
+  discount                      Int             @default(0)
+  subtotal                      Int             @default(0)
+  vatPercentage                  Decimal         @default(15) @map("vat_percentage") @db.Decimal(5, 2)
+  vatAmount                      Int             @default(0) @map("vat_amount")
+  totalAmount                    Int             @default(0) @map("total_amount")
+  estimatedDurationMinutes        Int?            @map("estimated_duration_minutes")
+  proposedAppointmentDate          DateTime?       @map("proposed_appointment_date")
+  scopeOfWork                       String?         @map("scope_of_work")
+  exclusions                        String?
+  warrantyPeriodDays                 Int?            @map("warranty_period_days")
+  validityDate                       DateTime?       @map("validity_date")
+  providerNotes                      String?         @map("provider_notes")
+  status                              QuotationStatus @default(DRAFT)
+  submittedAt                        DateTime?       @map("submitted_at")
+  approvedAt                          DateTime?       @map("approved_at")
+  approvedByUserId                    String?         @map("approved_by_user_id")
+  rejectionReason                     String?         @map("rejection_reason")
+  createdAt                           DateTime        @default(now()) @map("created_at")
+  updatedAt                           DateTime        @updatedAt @map("updated_at")
+
+  quotationRequest QuotationRequest @relation(fields: [quotationRequestId], references: [id], onDelete: Cascade)
+  serviceProvider  ServiceProvider  @relation(fields: [serviceProviderId], references: [id])
+  approvals        QuotationApproval[]
+  appointments     Appointment[]
+  workOrder        WorkOrder?
+  invoices         Invoice[]
+
+  @@unique([quotationRequestId, version])
+  @@index([maintenanceRequestId])
+  @@index([serviceProviderId])
+  @@map("quotation")
+}
+
+model ApprovalPolicy {
+  id                String   @id @default(uuid())
+  organizationId    String   @map("organization_id")
+  contractId        String?  @map("contract_id")
+  minAmount         Int?     @map("min_amount")
+  maxAmount         Int?     @map("max_amount")
+  approverRoleKey   String   @map("approver_role_key")
+  autoApprove       Boolean  @default(false) @map("auto_approve")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  contract     Contract?    @relation(fields: [contractId], references: [id])
+  approvals    QuotationApproval[]
+
+  @@index([organizationId])
+  @@map("approval_policy")
+}
+
+enum QuotationApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  DELEGATED
+}
+
+model QuotationApproval {
+  id                    String                   @id @default(uuid())
+  quotationId           String                   @map("quotation_id")
+  approvalPolicyId      String?                  @map("approval_policy_id")
+  level                 Int                      @default(1)
+  assignedApproverUserId String?                 @map("assigned_approver_user_id")
+  status                QuotationApprovalStatus  @default(PENDING)
+  decidedAt             DateTime?                @map("decided_at")
+  comments              String?
+  rejectionReason       String?                  @map("rejection_reason")
+  delegatedToUserId     String?                  @map("delegated_to_user_id")
+  createdAt             DateTime                 @default(now()) @map("created_at")
+
+  quotation      Quotation       @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  approvalPolicy ApprovalPolicy? @relation(fields: [approvalPolicyId], references: [id])
+
+  @@index([quotationId])
+  @@map("quotation_approval")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Scheduling & Work Orders
+// ─────────────────────────────────────────────────────────────────────────
+
+enum AppointmentStatus {
+  PROPOSED
+  RESIDENT_CONFIRMED
+  PM_CONFIRMED
+  CONFIRMED
+  RESCHEDULED
+  CANCELLED
+  MISSED
+}
+
+model Appointment {
+  id                    String             @id @default(uuid())
+  maintenanceRequestId  String             @map("maintenance_request_id")
+  quotationId           String?            @map("quotation_id")
+  proposedByUserId      String             @map("proposed_by_user_id")
+  proposedStart          DateTime           @map("proposed_start")
+  proposedEnd             DateTime           @map("proposed_end")
+  status                  AppointmentStatus  @default(PROPOSED)
+  confirmedAt              DateTime?          @map("confirmed_at")
+  createdAt                DateTime           @default(now()) @map("created_at")
+
+  request   MaintenanceRequest    @relation(fields: [maintenanceRequestId], references: [id], onDelete: Cascade)
+  quotation Quotation?            @relation(fields: [quotationId], references: [id])
+  history   AppointmentHistory[]
+
+  @@index([maintenanceRequestId])
+  @@map("appointment")
+}
+
+/// Append-only.
+model AppointmentHistory {
+  id              String   @id @default(uuid())
+  appointmentId   String   @map("appointment_id")
+  previousStatus  String?  @map("previous_status")
+  newStatus       String   @map("new_status")
+  changedByUserId String   @map("changed_by_user_id")
+  reason          String?
+  occurredAt      DateTime @default(now()) @map("occurred_at")
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId])
+  @@map("appointment_history")
+}
+
+enum WorkOrderStatus {
+  CREATED
+  SCHEDULED
+  TECHNICIAN_ASSIGNED
+  TECHNICIAN_DISPATCHED
+  CHECKED_IN
+  IN_PROGRESS
+  PENDING_MATERIAL
+  SUSPENDED
+  COMPLETED
+  AWAITING_CONFIRMATION
+  REWORK_REQUIRED
+  CLOSED
+  CANCELLED
+}
+
+enum ReworkStatus {
+  NONE
+  REQUESTED
+  IN_PROGRESS
+  RESOLVED
+}
+
+model WorkOrder {
+  id                     String          @id @default(uuid())
+  workOrderNumber         String          @unique @map("work_order_number")
+  maintenanceRequestId     String          @unique @map("maintenance_request_id")
+  quotationId               String          @unique @map("quotation_id")
+  serviceProviderId          String          @map("service_provider_id")
+  technicianId                String?         @map("technician_id")
+  scheduledAt                  DateTime?       @map("scheduled_at")
+  checkedInAt                   DateTime?       @map("checked_in_at")
+  workStartedAt                  DateTime?       @map("work_started_at")
+  workCompletedAt                  DateTime?       @map("work_completed_at")
+  diagnosis                         String?
+  workPerformed                     String?         @map("work_performed")
+  technicianNotes                    String?         @map("technician_notes")
+  internalNotes                       String?         @map("internal_notes")
+  status                               WorkOrderStatus @default(CREATED)
+  residentConfirmedAt                  DateTime?       @map("resident_confirmed_at")
+  residentSignatureKey                  String?         @map("resident_signature_key")
+  reworkStatus                          ReworkStatus    @default(NONE) @map("rework_status")
+  reworkReason                           String?         @map("rework_reason")
+  createdAt                              DateTime        @default(now()) @map("created_at")
+  updatedAt                              DateTime        @updatedAt @map("updated_at")
+
+  request         MaintenanceRequest @relation(fields: [maintenanceRequestId], references: [id])
+  quotation       Quotation          @relation(fields: [quotationId], references: [id])
+  serviceProvider ServiceProvider    @relation(fields: [serviceProviderId], references: [id])
+  technician      Technician?        @relation(fields: [technicianId], references: [id])
+  materials       WorkOrderMaterial[]
+  rating          Rating?
+  invoices        Invoice[]
+
+  @@index([serviceProviderId, status])
+  @@index([technicianId])
+  @@map("work_order")
+}
+
+model WorkOrderMaterial {
+  id          String   @id @default(uuid())
+  workOrderId String   @map("work_order_id")
+  name        String
+  quantity    Decimal  @db.Decimal(10, 2)
+  unit        String
+  unitCost    Int?     @map("unit_cost")
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId])
+  @@map("work_order_material")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Commercial
+// ─────────────────────────────────────────────────────────────────────────
+
+enum ContractType {
+  PROPERTY_MANAGEMENT
+  BUILDING_SERVICE
+  SERVICE_PROVIDER
+  FRAMEWORK
+}
+
+enum ContractCounterpartyType {
+  PROPERTY_MANAGER
+  SERVICE_PROVIDER
+}
+
+enum ContractStatus {
+  DRAFT
+  ACTIVE
+  EXPIRING
+  EXPIRED
+  TERMINATED
+}
+
+model Contract {
+  id                    String                   @id @default(uuid())
+  contractNumber         String                   @unique @map("contract_number")
+  contractType            ContractType             @map("contract_type")
+  organizationId            String                   @map("organization_id")
+  counterpartyType            ContractCounterpartyType @map("counterparty_type")
+  counterpartyId                String                   @map("counterparty_id")
+  startDate                     DateTime                 @map("start_date")
+  endDate                        DateTime                 @map("end_date")
+  renewalDate                     DateTime?                @map("renewal_date")
+  status                            ContractStatus           @default(DRAFT)
+  excludedServices                   String[]                 @map("excluded_services")
+  commissionPercentage                Decimal?                 @map("commission_percentage") @db.Decimal(5, 2)
+  fixedMonthlyFee                      Int?                     @map("fixed_monthly_fee")
+  transactionFee                        Int?                     @map("transaction_fee")
+  paymentTerms                           String?                  @map("payment_terms")
+  contractOwnerUserId                     String                   @map("contract_owner_user_id")
+  notes                                    String?
+  createdAt                                DateTime                 @default(now()) @map("created_at")
+  updatedAt                                DateTime                 @updatedAt @map("updated_at")
+
+  // counterpartyId is polymorphic (PropertyManager or ServiceProvider per counterpartyType)
+  // and therefore intentionally NOT a Prisma relation — same pattern as actor-reference
+  // columns documented at the top of this file.
+  organization      Organization              @relation(fields: [organizationId], references: [id])
+  buildings           ContractBuilding[]
+  units                ContractUnit[]
+  serviceCategories     ContractServiceCategory[]
+  slaPolicies            SlaPolicy[]
+  approvalPolicies        ApprovalPolicy[]
+  invoices                 Invoice[]
+
+  @@index([organizationId])
+  @@map("contract")
+}
+
+model ContractBuilding {
+  id         String @id @default(uuid())
+  contractId String @map("contract_id")
+  buildingId String @map("building_id")
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@unique([contractId, buildingId])
+  @@map("contract_building")
+}
+
+model ContractUnit {
+  id         String @id @default(uuid())
+  contractId String @map("contract_id")
+  unitId     String @map("unit_id")
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  unit     Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@unique([contractId, unitId])
+  @@map("contract_unit")
+}
+
+model ContractServiceCategory {
+  id                String @id @default(uuid())
+  contractId        String @map("contract_id")
+  serviceCategoryId String @map("service_category_id")
+
+  contract        Contract        @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  serviceCategory ServiceCategory @relation(fields: [serviceCategoryId], references: [id], onDelete: Cascade)
+
+  @@unique([contractId, serviceCategoryId])
+  @@map("contract_service_category")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum InvoiceApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Invoice {
+  id                    String                 @id @default(uuid())
+  invoiceNumber          String                 @unique @map("invoice_number")
+  serviceProviderId       String                 @map("service_provider_id")
+  contractId                String?                @map("contract_id")
+  maintenanceRequestId       String                 @map("maintenance_request_id")
+  workOrderId                  String                 @map("work_order_id")
+  quotationId                    String                 @map("quotation_id")
+  labourAmount                     Int                    @default(0) @map("labour_amount")
+  materialAmount                     Int                    @default(0) @map("material_amount")
+  otherCosts                          Int                    @default(0) @map("other_costs")
+  vatAmount                             Int                    @default(0) @map("vat_amount")
+  totalAmount                             Int                    @default(0) @map("total_amount")
+  invoiceDate                              DateTime               @map("invoice_date")
+  dueDate                                   DateTime               @map("due_date")
+  status                                     InvoiceStatus          @default(DRAFT)
+  paymentDate                                 DateTime?              @map("payment_date")
+  paymentReference                             String?                @map("payment_reference")
+  approvalStatus                                InvoiceApprovalStatus  @default(PENDING) @map("approval_status")
+  rejectionReason                                String?                @map("rejection_reason")
+  createdAt                                       DateTime               @default(now()) @map("created_at")
+  updatedAt                                       DateTime               @updatedAt @map("updated_at")
+
+  serviceProvider ServiceProvider    @relation(fields: [serviceProviderId], references: [id])
+  contract        Contract?          @relation(fields: [contractId], references: [id])
+  request         MaintenanceRequest @relation(fields: [maintenanceRequestId], references: [id])
+  workOrder       WorkOrder          @relation(fields: [workOrderId], references: [id])
+  quotation       Quotation          @relation(fields: [quotationId], references: [id])
+  payments        Payment[]
+
+  @@index([serviceProviderId, status])
+  @@map("invoice")
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  CHEQUE
+  OTHER
+}
+
+model Payment {
+  id               String        @id @default(uuid())
+  invoiceId        String        @map("invoice_id")
+  amount           Int
+  paidAt           DateTime      @map("paid_at")
+  method           PaymentMethod @default(BANK_TRANSFER)
+  reference        String?
+  recordedByUserId String        @map("recorded_by_user_id")
+  createdAt        DateTime      @default(now()) @map("created_at")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("payment")
+}

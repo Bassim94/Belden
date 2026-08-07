@@ -1,0 +1,28 @@
+version: "3.9"
+
+# Ephemeral stack used by CI for integration tests. No named volumes — state does not
+# need to persist between runs.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: belden_test
+      POSTGRES_PASSWORD: belden_test_password
+      POSTGRES_DB: belden_test
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U belden_test -d belden_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

@@ -1,0 +1,31 @@
+name: belden_resident
+description: >
+  Belden resident mobile app — submit and track property maintenance requests,
+  review and approve quotations when authorized, confirm appointments and
+  completion, and rate service (see docs/architecture/04-roles-and-journeys.md, J1).
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  flutter_secure_storage: ^9.2.2
+  intl: ^0.19.0
+  provider: ^6.1.2
+  go_router: ^14.2.7
+  flutter_localizations:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  generate: true
