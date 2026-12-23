@@ -255,6 +255,8 @@ async function seedPropertyFixture(orgId: string, roleIdByKey: Record<string, st
 
 const PROVIDER_ONE_ID = '00000000-0000-4000-8000-00000000f101';
 const PROVIDER_TWO_ID = '00000000-0000-4000-8000-00000000f102';
+const TECHNICIAN_ONE_ID = '00000000-0000-4000-8000-00000000f301';
+const TECHNICIAN_TWO_ID = '00000000-0000-4000-8000-00000000f302';
 
 /**
  * Two demo ServiceProviders (both pre-APPROVED, both covering ELECTRICAL so they can be
@@ -271,8 +273,24 @@ async function seedProvidersFixture(
   const passwordHash = await argon2.hash('BeldenDev!2026');
 
   const providers = [
-    { id: PROVIDER_ONE_ID, legalName: 'Jeddah Electro Services Co.', email: 'provider1@belden.example', fullName: 'Fahad Al-Qahtani' },
-    { id: PROVIDER_TWO_ID, legalName: 'Red Sea Technical Works', email: 'provider2@belden.example', fullName: 'Omar Al-Zahrani' },
+    {
+      id: PROVIDER_ONE_ID,
+      legalName: 'Jeddah Electro Services Co.',
+      email: 'provider1@belden.example',
+      fullName: 'Fahad Al-Qahtani',
+      technicianId: TECHNICIAN_ONE_ID,
+      technicianEmail: 'tech1@belden.example',
+      technicianName: 'Khalid Al-Harbi',
+    },
+    {
+      id: PROVIDER_TWO_ID,
+      legalName: 'Red Sea Technical Works',
+      email: 'provider2@belden.example',
+      fullName: 'Omar Al-Zahrani',
+      technicianId: TECHNICIAN_TWO_ID,
+      technicianEmail: 'tech2@belden.example',
+      technicianName: 'Yousef Al-Ghamdi',
+    },
   ];
 
   for (const p of providers) {
@@ -315,6 +333,43 @@ async function seedProvidersFixture(
         },
       });
     }
+
+    const techUser = await prisma.user.upsert({
+      where: { email: p.technicianEmail },
+      update: { fullName: p.technicianName },
+      create: {
+        organizationId: orgId,
+        email: p.technicianEmail,
+        fullName: p.technicianName,
+        passwordHash,
+        status: 'ACTIVE',
+      },
+    });
+
+    const existingTechAssignment = await prisma.userRole.findFirst({
+      where: { userId: techUser.id, roleId: roleIdByKey[SystemRoleKey.TECHNICIAN] },
+    });
+    if (!existingTechAssignment) {
+      await prisma.userRole.create({
+        data: {
+          userId: techUser.id,
+          roleId: roleIdByKey[SystemRoleKey.TECHNICIAN],
+          scopeType: 'SERVICE_PROVIDER',
+          scopeId: serviceProvider.id,
+        },
+      });
+    }
+
+    await prisma.technician.upsert({
+      where: { id: p.technicianId },
+      update: { skillTags: ['ELECTRICAL'] },
+      create: {
+        id: p.technicianId,
+        serviceProviderId: serviceProvider.id,
+        userId: techUser.id,
+        skillTags: ['ELECTRICAL'],
+      },
+    });
   }
 
   const pmAdmin = await prisma.user.upsert({
@@ -400,6 +455,7 @@ async function main(): Promise<void> {
   console.log('Seed complete. Demo login: ops.agent@belden.example / BeldenDev!2026');
   console.log('Demo resident login: resident@belden.example / BeldenDev!2026 (phone +966500000001)');
   console.log('Demo provider logins: provider1@belden.example, provider2@belden.example / BeldenDev!2026');
+  console.log('Demo technician logins: tech1@belden.example, tech2@belden.example / BeldenDev!2026');
   console.log('Demo PM-admin login: pm.admin@belden.example / BeldenDev!2026');
 }
 

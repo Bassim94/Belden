@@ -214,6 +214,13 @@ enum AttachmentScanStatus {
   SKIPPED
 }
 
+/// Only meaningful for WORK_ORDER-owned attachments — before/after photos of the job. Null for
+/// every other owner type (request/quotation/contract/invoice/complaint attachments aren't staged).
+enum AttachmentStage {
+  BEFORE
+  AFTER
+}
+
 model Attachment {
   id                 String                @id @default(uuid())
   ownerType          AttachmentOwnerType   @map("owner_type")
@@ -223,6 +230,7 @@ model Attachment {
   mimeType           String                @map("mime_type")
   sizeBytes          BigInt                @map("size_bytes")
   kind               AttachmentKind
+  stage              AttachmentStage?
   scanStatus         AttachmentScanStatus  @default(PENDING) @map("scan_status")
   thumbnailKey       String?               @map("thumbnail_key")
   uploadedByUserId   String                @map("uploaded_by_user_id")

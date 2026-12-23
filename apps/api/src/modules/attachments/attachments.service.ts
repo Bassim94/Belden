@@ -1,11 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
-import { AttachmentKind, AttachmentOwnerType } from '@prisma/client';
+import { AttachmentKind, AttachmentOwnerType, AttachmentStage } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from './storage/storage.service';
 import { RequestsService } from '../requests/requests.service';
+import { WorkOrdersService } from '../work-orders/work-orders.service';
 import type { AuthenticatedPrincipal } from '../../common/types/authenticated-principal';
 import type { SourceApp } from '@prisma/client';
 
@@ -34,6 +35,7 @@ export class AttachmentsService {
     private readonly storage: StorageService,
     private readonly audit: AuditService,
     private readonly requestsService: RequestsService,
+    private readonly workOrdersService: WorkOrdersService,
   ) {}
 
   private resolveKind(mimeType: string): AttachmentKind {
@@ -104,6 +106,67 @@ export class AttachmentsService {
     await this.assertRequestVisible(principal, requestId);
     const attachment = await this.prisma.attachment.findFirst({
       where: { id: attachmentId, ownerType: AttachmentOwnerType.REQUEST, ownerId: requestId, deletedAt: null },
+    });
+    if (!attachment) throw new NotFoundException('Attachment not found');
+    const buffer = await this.storage.read(attachment.fileKey);
+    return { attachment, buffer };
+  }
+
+  async uploadForWorkOrder(
+    principal: AuthenticatedPrincipal,
+    workOrderId: string,
+    file: UploadedFileInput,
+    stage: AttachmentStage,
+    sourceApp: SourceApp,
+  ) {
+    await this.workOrdersService.findOne(principal, workOrderId);
+
+    const kind = this.resolveKind(file.mimeType);
+    const ext = extname(file.originalName) || '';
+    const fileKey = `work-orders/${workOrderId}/${stage.toLowerCase()}/${randomUUID()}${ext}`;
+
+    await this.storage.save(fileKey, file.buffer);
+
+    const attachment = await this.prisma.attachment.create({
+      data: {
+        ownerType: AttachmentOwnerType.WORK_ORDER,
+        ownerId: workOrderId,
+        fileKey,
+        fileName: file.originalName,
+        mimeType: file.mimeType,
+        sizeBytes: BigInt(file.sizeBytes),
+        kind,
+        stage,
+        uploadedByUserId: principal.userId,
+      },
+    });
+
+    await this.audit.log({
+      userId: principal.userId,
+      organizationId: principal.organizationId,
+      action: 'attachment.upload',
+      entityType: 'attachment',
+      entityId: attachment.id,
+      newValue: { workOrderId, fileName: file.originalName, kind, stage },
+      sourceApp,
+    });
+
+    return { ...attachment, sizeBytes: attachment.sizeBytes.toString() };
+  }
+
+  async listForWorkOrder(principal: AuthenticatedPrincipal, workOrderId: string) {
+    await this.workOrdersService.findOne(principal, workOrderId);
+    const items = await this.prisma.attachment.findMany({
+      where: { ownerType: AttachmentOwnerType.WORK_ORDER, ownerId: workOrderId, deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+    return items.map((a) => ({ ...a, sizeBytes: a.sizeBytes.toString() }));
+  }
+
+  async downloadForWorkOrder(principal: AuthenticatedPrincipal, workOrderId: string, attachmentId: string) {
+    await this.workOrdersService.findOne(principal, workOrderId);
+    const attachment = await this.prisma.attachment.findFirst({
+      where: { id: attachmentId, ownerType: AttachmentOwnerType.WORK_ORDER, ownerId: workOrderId, deletedAt: null },
     });
     if (!attachment) throw new NotFoundException('Attachment not found');
     const buffer = await this.storage.read(attachment.fileKey);
