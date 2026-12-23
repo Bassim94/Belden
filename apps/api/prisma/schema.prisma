@@ -836,6 +836,7 @@ model QuotationRequest {
   serviceProvider ServiceProvider    @relation(fields: [serviceProviderId], references: [id])
   quotations      Quotation[]
 
+  @@unique([maintenanceRequestId, serviceProviderId])
   @@index([maintenanceRequestId])
   @@index([serviceProviderId])
   @@map("quotation_request")
