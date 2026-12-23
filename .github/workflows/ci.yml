@@ -32,8 +32,10 @@ jobs:
     env:
       DATABASE_URL: postgresql://belden_test:belden_test_password@localhost:5432/belden_test?schema=public
       REDIS_URL: redis://localhost:6379
-      JWT_ACCESS_SECRET: ci-only-access-secret
-      JWT_REFRESH_SECRET: ci-only-refresh-secret
+      JWT_ACCESS_SECRET: ci-only-access-secret-needs-32-chars-min
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-needs-32-chars-min
+      WHATSAPP_VERIFY_TOKEN: ci-only-verify-token
+      WHATSAPP_APP_SECRET: ci-only-app-secret-for-signature-tests
     steps:
       - uses: actions/checkout@v4
 
@@ -63,8 +65,14 @@ jobs:
       - name: Prisma migrate (test db)
         run: npm run prisma:migrate:deploy --workspace apps/api
 
-      - name: Unit + integration tests (API)
+      - name: Unit tests (API)
         run: npm run test --workspace apps/api
+
+      - name: Seed test db (e2e fixtures)
+        run: npm run seed --workspace apps/api
+
+      - name: e2e tests (API)
+        run: npm run test:e2e --workspace apps/api
 
       - name: Build all workspaces
         run: npm run build --workspaces --if-present

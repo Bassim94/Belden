@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -129,15 +130,29 @@ export class QuotationsService {
       );
     }
 
+    // Same eligibility the admin-web picker is built from (APPROVED status + covers this
+    // request's service category) — enforced here too, since this endpoint is reachable
+    // directly and wasn't actually checking either before.
     const providers = await this.prisma.serviceProvider.findMany({
       where: {
         id: { in: dto.serviceProviderIds },
         organizationId: principal.organizationId as string,
+        status: 'APPROVED',
         deletedAt: null,
+        categories: { some: { serviceCategoryId: request.serviceCategoryId } },
       },
     });
     if (providers.length !== dto.serviceProviderIds.length) {
-      throw new NotFoundException('One or more service providers were not found');
+      throw new BadRequestException(
+        'One or more service providers were not found, not approved, or do not cover this service category',
+      );
+    }
+
+    const alreadyInvited = await this.prisma.quotationRequest.findFirst({
+      where: { maintenanceRequestId: requestId, serviceProviderId: { in: dto.serviceProviderIds } },
+    });
+    if (alreadyInvited) {
+      throw new BadRequestException('One or more of these providers have already been invited to this request');
     }
 
     const quotationRequests = await this.prisma.runInTransaction(async (tx) => {
@@ -299,6 +314,21 @@ export class QuotationsService {
     const totals = this.computeTotals(dto);
 
     const quotation = await this.prisma.runInTransaction(async (tx) => {
+      // The request may have moved on (e.g. another quotation already approved) since this
+      // provider accepted its invitation — re-check inside the transaction, not just the
+      // invitation's own status, so a late submission can't resurrect a decided request.
+      const request = await tx.maintenanceRequest.findUniqueOrThrow({
+        where: { id: quotationRequest.maintenanceRequestId },
+      });
+      if (
+        request.status !== RequestStatus.QUOTATION_REQUESTED &&
+        request.status !== RequestStatus.QUOTATION_RECEIVED
+      ) {
+        throw new BadRequestException(
+          `Cannot submit a quotation while the request is ${request.status} — quoting is no longer open`,
+        );
+      }
+
       const maxVersion = await tx.quotation.aggregate({
         where: { quotationRequestId },
         _max: { version: true },
@@ -334,9 +364,6 @@ export class QuotationsService {
         },
       });
 
-      const request = await tx.maintenanceRequest.findUniqueOrThrow({
-        where: { id: quotationRequest.maintenanceRequestId },
-      });
       if (request.status === RequestStatus.QUOTATION_REQUESTED) {
         await this.requestsService.applyStatusTransition(
           tx,
@@ -481,7 +508,9 @@ export class QuotationsService {
         );
       }
 
-      await tx.quotation.update({ where: { id: quotationId }, data: { status: QuotationStatus.UNDER_REVIEW } });
+      await this.conditionalQuotationUpdate(tx, quotationId, [QuotationStatus.SUBMITTED], {
+        status: QuotationStatus.UNDER_REVIEW,
+      });
 
       const approval = await tx.quotationApproval.create({
         data: {
@@ -534,6 +563,29 @@ export class QuotationsService {
     return result;
   }
 
+  /**
+   * Updates a quotation only if it's still in one of `fromStatuses` — guards against the same
+   * TOCTOU window as applyStatusTransition: the status checks earlier in each caller run on the
+   * plain client, before this transaction opens, so a concurrent decision on the same quotation
+   * could otherwise overwrite a result that's already been decided.
+   */
+  private async conditionalQuotationUpdate(
+    tx: Prisma.TransactionClient,
+    quotationId: string,
+    fromStatuses: QuotationStatus[],
+    data: Prisma.QuotationUpdateInput,
+  ) {
+    const result = await tx.quotation.updateMany({
+      where: { id: quotationId, status: { in: fromStatuses } },
+      data,
+    });
+    if (result.count === 0) {
+      throw new ConflictException(
+        `Quotation ${quotationId} was already decided by another action`,
+      );
+    }
+  }
+
   /** Rejects every other still-in-play quotation on the same request (only one can win). */
   private async rejectSiblingQuotations(
     tx: Prisma.TransactionClient,
@@ -558,9 +610,10 @@ export class QuotationsService {
     maintenanceRequestId: string,
     actor: { userId: string | null; role: string; sourceApp: SourceApp; ipAddress?: string | null },
   ) {
-    await tx.quotation.update({
-      where: { id: quotationId },
-      data: { status: QuotationStatus.APPROVED, approvedAt: new Date(), approvedByUserId: actor.userId },
+    await this.conditionalQuotationUpdate(tx, quotationId, [QuotationStatus.UNDER_REVIEW], {
+      status: QuotationStatus.APPROVED,
+      approvedAt: new Date(),
+      approvedByUserId: actor.userId,
     });
 
     await this.rejectSiblingQuotations(
@@ -615,10 +668,15 @@ export class QuotationsService {
     this.assertCanDecide(principal, pendingApproval.approvalPolicy.approverRoleKey);
 
     await this.prisma.runInTransaction(async (tx) => {
-      await tx.quotationApproval.update({
-        where: { id: pendingApproval.id },
+      // Re-check status inside the transaction: the reads above happened on the plain client,
+      // so a concurrent approve/reject on the same approval could otherwise both "win".
+      const decided = await tx.quotationApproval.updateMany({
+        where: { id: pendingApproval.id, status: QuotationApprovalStatus.PENDING },
         data: { status: QuotationApprovalStatus.APPROVED, decidedAt: new Date(), comments: dto.comments },
       });
+      if (decided.count === 0) {
+        throw new ConflictException('This approval was already decided by another action');
+      }
 
       await this.finalizeApproval(tx, quotationId, quotation.maintenanceRequestId, {
         userId: principal.userId,
@@ -664,18 +722,21 @@ export class QuotationsService {
     this.assertCanDecide(principal, pendingApproval.approvalPolicy.approverRoleKey);
 
     await this.prisma.runInTransaction(async (tx) => {
-      await tx.quotationApproval.update({
-        where: { id: pendingApproval.id },
+      const decided = await tx.quotationApproval.updateMany({
+        where: { id: pendingApproval.id, status: QuotationApprovalStatus.PENDING },
         data: {
           status: QuotationApprovalStatus.REJECTED,
           decidedAt: new Date(),
           rejectionReason: dto.reason,
         },
       });
+      if (decided.count === 0) {
+        throw new ConflictException('This approval was already decided by another action');
+      }
 
-      await tx.quotation.update({
-        where: { id: quotationId },
-        data: { status: QuotationStatus.REJECTED, rejectionReason: dto.reason },
+      await this.conditionalQuotationUpdate(tx, quotationId, [QuotationStatus.UNDER_REVIEW], {
+        status: QuotationStatus.REJECTED,
+        rejectionReason: dto.reason,
       });
 
       await this.rejectSiblingQuotations(tx, quotation.maintenanceRequestId, quotationId, dto.reason);

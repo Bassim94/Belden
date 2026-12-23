@@ -1,4 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   Prisma,
   RequestPriority,
@@ -62,6 +68,10 @@ export class RequestsService {
       principal.roles.length > 0 &&
       principal.roles.every((r) => r.roleKey === SystemRoleKey.RESIDENT)
     );
+  }
+
+  private isServiceProviderOnly(principal: AuthenticatedPrincipal): boolean {
+    return principal.roles.length > 0 && principal.roles.every((r) => r.scopeType === 'SERVICE_PROVIDER');
   }
 
   /**
@@ -140,7 +150,11 @@ export class RequestsService {
     principal: AuthenticatedPrincipal,
     request: T,
   ): T {
-    if (!this.isResidentOnly(principal)) return request;
+    // internalNotes is ops-staff-only commentary — residents never saw it, but Phase 4 gave
+    // invited providers visibility into the request itself (to review/quote on it) without
+    // revisiting this redaction, so they could read it too. contactPhone/accessInstructions
+    // are left as-is: a provider legitimately needs those to do the job.
+    if (!this.isResidentOnly(principal) && !this.isServiceProviderOnly(principal)) return request;
     return { ...request, internalNotes: null };
   }
 
@@ -148,20 +162,27 @@ export class RequestsService {
     const take = Math.min(pageSize, 100);
     const skip = (Math.max(page, 1) - 1) * take;
 
+    // visibilityWhere() may itself carry an `OR` (e.g. a provider's own-vs-invited scoping) —
+    // spreading a second `OR` for search would silently replace it (last key wins), letting a
+    // scoped principal's search match requests outside their scope. AND the two instead.
     const where: Prisma.MaintenanceRequestWhereInput = {
-      ...this.visibilityWhere(principal),
-      ...(filters.status ? { status: filters.status } : {}),
-      ...(filters.priority ? { priority: filters.priority } : {}),
-      ...(filters.buildingId ? { buildingId: filters.buildingId } : {}),
-      ...(filters.serviceCategoryId ? { serviceCategoryId: filters.serviceCategoryId } : {}),
-      ...(filters.search
-        ? {
-            OR: [
-              { requestNumber: { contains: filters.search, mode: 'insensitive' } },
-              { title: { contains: filters.search, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
+      AND: [
+        this.visibilityWhere(principal),
+        ...(filters.status ? [{ status: filters.status }] : []),
+        ...(filters.priority ? [{ priority: filters.priority }] : []),
+        ...(filters.buildingId ? [{ buildingId: filters.buildingId }] : []),
+        ...(filters.serviceCategoryId ? [{ serviceCategoryId: filters.serviceCategoryId }] : []),
+        ...(filters.search
+          ? [
+              {
+                OR: [
+                  { requestNumber: { contains: filters.search, mode: Prisma.QueryMode.insensitive } },
+                  { title: { contains: filters.search, mode: Prisma.QueryMode.insensitive } },
+                ],
+              },
+            ]
+          : []),
+      ],
     };
 
     const [items, total] = await Promise.all([
@@ -483,10 +504,21 @@ export class RequestsService {
       throw new BadRequestException(`Cannot transition from ${from} to ${to}`);
     }
 
-    const request = await tx.maintenanceRequest.update({
-      where: { id: requestId },
+    // Conditional on the row's *current* status, not just its id: every caller reads `from`
+    // before entering this transaction, so without this check a stale/overlapping call would
+    // silently overwrite whatever happened in between (e.g. a late quotation submission
+    // dragging an already-APPROVED request back to AWAITING_APPROVAL). A 0-row result means
+    // someone else already moved this request since the caller last read it.
+    const result = await tx.maintenanceRequest.updateMany({
+      where: { id: requestId, status: from },
       data: { status: to, ...extraFields },
     });
+    if (result.count === 0) {
+      throw new ConflictException(
+        `Request ${requestId} is no longer in status ${from} — it was already moved by another action`,
+      );
+    }
+    const request = await tx.maintenanceRequest.findUniqueOrThrow({ where: { id: requestId } });
     await tx.requestStatusHistory.create({
       data: {
         maintenanceRequestId: requestId,
