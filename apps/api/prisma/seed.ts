@@ -145,6 +145,125 @@ async function seedDemoOrganization(roleIdByKey: Record<string, string>) {
   return org;
 }
 
+const SERVICE_CATEGORIES: Array<{ key: string; nameEn: string; nameAr: string }> = [
+  { key: 'HVAC', nameEn: 'HVAC', nameAr: 'تكييف وتبريد' },
+  { key: 'PLUMBING', nameEn: 'Plumbing', nameAr: 'سباكة' },
+  { key: 'ELECTRICAL', nameEn: 'Electrical', nameAr: 'كهرباء' },
+  { key: 'CARPENTRY', nameEn: 'Carpentry', nameAr: 'نجارة' },
+  { key: 'PAINTING', nameEn: 'Painting', nameAr: 'دهانات' },
+  // Fallback used whenever a request can't be classified into one of the above (e.g. an
+  // unmatched WhatsApp intake message) — every request needs a non-null service_category_id.
+  { key: 'GENERAL', nameEn: 'General Maintenance', nameAr: 'صيانة عامة' },
+];
+
+async function seedServiceCategories(): Promise<Record<string, string>> {
+  const idByKey: Record<string, string> = {};
+  for (const c of SERVICE_CATEGORIES) {
+    const category = await prisma.serviceCategory.upsert({
+      where: { key: c.key },
+      update: { nameEn: c.nameEn, nameAr: c.nameAr },
+      create: { key: c.key, nameEn: c.nameEn, nameAr: c.nameAr },
+    });
+    idByKey[c.key] = category.id;
+  }
+  return idByKey;
+}
+
+/**
+ * One demo property manager / building / floor / unit / resident, so the Requests module and
+ * the WhatsApp intake pipeline have a real fixture to create tickets against (both in this
+ * seed's own dev use and in the e2e suite).
+ */
+// Fixed but RFC4122-valid (version 4, variant 8/9/a/b nibbles) so class-validator's @IsUUID()
+// accepts them wherever the API validates a unit/building/propertyManager id — an all-zeros
+// id like 00000000-0000-0000-0000-00000000f001 fails that check (wrong version/variant nibble).
+const PROPERTY_MANAGER_FIXTURE_ID = '00000000-0000-4000-8000-00000000f001';
+const BUILDING_FIXTURE_ID = '00000000-0000-4000-8000-00000000f002';
+const FLOOR_FIXTURE_ID = '00000000-0000-4000-8000-00000000f003';
+const UNIT_FIXTURE_ID = '00000000-0000-4000-8000-00000000f004';
+
+async function seedPropertyFixture(orgId: string, roleIdByKey: Record<string, string>) {
+  const propertyManager = await prisma.propertyManager.upsert({
+    where: { id: PROPERTY_MANAGER_FIXTURE_ID },
+    update: {},
+    create: {
+      id: PROPERTY_MANAGER_FIXTURE_ID,
+      organizationId: orgId,
+      name: 'Jeddah Residences Portfolio',
+      status: 'ACTIVE',
+    },
+  });
+
+  const building = await prisma.building.upsert({
+    where: { id: BUILDING_FIXTURE_ID },
+    update: {},
+    create: {
+      id: BUILDING_FIXTURE_ID,
+      propertyManagerId: propertyManager.id,
+      name: 'Tower B — Al Shatea',
+      address: 'Corniche Road',
+      city: 'Jeddah',
+    },
+  });
+
+  const floor = await prisma.floor.upsert({
+    where: { id: FLOOR_FIXTURE_ID },
+    update: {},
+    create: { id: FLOOR_FIXTURE_ID, buildingId: building.id, label: '12', sortOrder: 12 },
+  });
+
+  const unit = await prisma.unit.upsert({
+    where: { id: UNIT_FIXTURE_ID },
+    update: {},
+    create: { id: UNIT_FIXTURE_ID, floorId: floor.id, unitNumber: '1204' },
+  });
+
+  const passwordHash = await argon2.hash('BeldenDev!2026');
+  const resident = await prisma.user.upsert({
+    where: { email: 'resident@belden.example' },
+    update: { fullName: 'Sara Al-Harbi', phone: '+966500000001' },
+    create: {
+      organizationId: orgId,
+      email: 'resident@belden.example',
+      phone: '+966500000001',
+      fullName: 'Sara Al-Harbi',
+      passwordHash,
+      status: 'ACTIVE',
+    },
+  });
+
+  const existingAssignment = await prisma.userRole.findFirst({
+    where: { userId: resident.id, roleId: roleIdByKey[SystemRoleKey.RESIDENT] },
+  });
+  if (!existingAssignment) {
+    await prisma.userRole.create({
+      data: {
+        userId: resident.id,
+        roleId: roleIdByKey[SystemRoleKey.RESIDENT],
+        scopeType: 'BUILDING',
+        scopeId: building.id,
+      },
+    });
+  }
+
+  await prisma.residentProfile.upsert({
+    where: { userId: resident.id },
+    update: {},
+    create: { userId: resident.id },
+  });
+
+  const existingOccupancy = await prisma.occupancy.findFirst({
+    where: { unitId: unit.id, residentUserId: resident.id, status: 'ACTIVE' },
+  });
+  if (!existingOccupancy) {
+    await prisma.occupancy.create({
+      data: { unitId: unit.id, residentUserId: resident.id, role: 'PRIMARY', startDate: new Date() },
+    });
+  }
+
+  return { propertyManager, building, floor, unit, resident };
+}
+
 async function main(): Promise<void> {
   console.log('Seeding permissions...');
   await seedPermissions();
@@ -153,9 +272,16 @@ async function main(): Promise<void> {
   const roleIdByKey = await seedSystemRoles();
 
   console.log('Seeding demo organization and users...');
-  await seedDemoOrganization(roleIdByKey);
+  const org = await seedDemoOrganization(roleIdByKey);
+
+  console.log('Seeding service categories...');
+  await seedServiceCategories();
+
+  console.log('Seeding demo property manager / building / unit / resident...');
+  await seedPropertyFixture(org.id, roleIdByKey);
 
   console.log('Seed complete. Demo login: ops.agent@belden.example / BeldenDev!2026');
+  console.log('Demo resident login: resident@belden.example / BeldenDev!2026 (phone +966500000001)');
 }
 
 main()

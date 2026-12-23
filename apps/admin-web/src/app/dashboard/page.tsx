@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { StatusBadge } from '@belden/ui-web';
 import { useLocale } from '@/lib/locale-provider';
 import { apiClient, clearAccessToken, getStoredAccessToken } from '@/lib/api';
@@ -48,6 +49,13 @@ export default function DashboardPage() {
           Sign out
         </button>
       </div>
+
+      <Link
+        href="/requests"
+        className="mb-6 inline-block rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
+      >
+        Maintenance Requests →
+      </Link>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 

@@ -49,3 +49,6 @@ apps/resident-mobile/*.iml
 
 # Docker volumes (local)
 infrastructure/docker/volumes/
+
+# Local attachment storage (dev-only StorageService backend)
+apps/api/var/

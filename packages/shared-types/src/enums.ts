@@ -10,6 +10,7 @@ export enum RequestSource {
   ADMIN_WEB = 'ADMIN_WEB',
   PHONE = 'PHONE',
   EMAIL = 'EMAIL',
+  WHATSAPP = 'WHATSAPP',
 }
 
 export enum QuotationStatus {
@@ -65,6 +66,7 @@ export enum SourceApp {
   PROVIDER_WEB = 'PROVIDER_WEB',
   PROPERTY_MANAGER_WEB = 'PROPERTY_MANAGER_WEB',
   RESIDENT_MOBILE = 'RESIDENT_MOBILE',
+  WHATSAPP = 'WHATSAPP',
   SYSTEM = 'SYSTEM',
 }
 

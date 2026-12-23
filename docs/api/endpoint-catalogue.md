@@ -45,6 +45,7 @@ query params documented per-module in Swagger.
 |---|---|---|
 | GET/POST | /residents | |
 | GET | /residents/:id/occupancies | |
+| GET | /occupancies/me | **Implemented** — caller's own active occupancies (unit + building); lets a resident client resolve "my unit" without a Buildings/Units management module |
 | POST | /units/:id/occupancies | Link resident to unit |
 | PATCH | /occupancies/:id | End/modify occupancy |
 
@@ -60,22 +61,34 @@ query params documented per-module in Swagger.
 ## Service Categories
 | Method | Path | Description |
 |---|---|---|
-| GET/POST | /service-categories | Tree (parent/child) |
+| GET | /service-categories | **Implemented** — flat list (no tree yet), any authenticated caller, for request-creation pickers |
+| GET/POST | /service-categories | Tree (parent/child), management CRUD — not yet built |
 | GET/PATCH | /service-categories/:id | |
 
 ## Maintenance Requests
+*Legend: **Implemented** = real, tested code in `apps/api/src/modules/requests`; unmarked rows
+are later-phase plans (Quotations/Scheduling/Work Orders/SLA) not yet built.*
+
 | Method | Path | Description |
 |---|---|---|
-| POST | /requests | Resident/Ops creates |
-| GET | /requests | List, heavily filterable (status, priority, building, category, provider, dateRange) |
-| GET | /requests/:id | Full detail incl. current SLA state |
-| PATCH | /requests/:id | Update classification/priority/notes |
-| POST | /requests/:id/transition | `{ toStatus, notes }` — validated server-side |
-| GET | /requests/:id/history | Status history |
-| POST | /requests/:id/attachments | Upload (multipart → signed S3 upload) |
-| GET | /requests/:id/attachments | |
-| POST | /requests/:id/escalations | Raise escalation |
-| POST | /requests/:id/complaints | Raise complaint |
+| POST | /requests | **Implemented** — resident/ops creates; server derives org/building/unit from the caller (or `residentUserId` for staff-on-behalf-of) |
+| GET | /requests | **Implemented** — filterable by status/priority/building/category/search; resident-scoped to own, staff org-wide |
+| GET | /requests/:id | **Implemented** — full detail incl. status history; `internalNotes` redacted for residents |
+| PATCH | /requests/:id | **Implemented** — metadata only (priority, notes, contact info); residents may only edit a narrow allowlisted subset of fields |
+| PATCH | /requests/:id/status | **Implemented** — matrix-enforced transition engine (`packages/shared-types/src/request-actions.ts`); replaces the originally-planned `POST /requests/:id/transition` path/verb |
+| POST | /requests/:id/attachments | **Implemented** — multipart upload (photo/video/PDF), disk-backed `StorageService` today, swappable for S3/MinIO |
+| GET | /requests/:id/attachments | **Implemented** — list |
+| GET | /requests/:id/attachments/:attachmentId | **Implemented** — download/stream |
+| POST | /requests/:id/escalations | Raise escalation — not yet built as its own resource (today: `PATCH .../status` with `toStatus: ESCALATED`) |
+| POST | /requests/:id/complaints | Raise complaint — not yet built |
+
+## WhatsApp Intake
+See [whatsapp-intake.md](../integrations/whatsapp-intake.md) for the full design.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | /integrations/whatsapp/webhook | **Implemented** — Meta's verification handshake (`hub.mode`/`hub.verify_token`/`hub.challenge`); unauthenticated |
+| POST | /integrations/whatsapp/webhook | **Implemented** — inbound message delivery, HMAC-signature-verified, rule-based classifier, creates a ticket via the same `RequestsService` as the authenticated path |
 
 ## Quotations
 | Method | Path | Description |

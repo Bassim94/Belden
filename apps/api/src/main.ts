@@ -9,7 +9,9 @@ import { AppModule } from './app.module';
 import type { AppConfig } from './config/configuration';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  // rawBody: true also populates req.rawBody (raw Buffer) alongside the normal parsed JSON body —
+  // needed by the WhatsApp webhook to verify Meta's X-Hub-Signature-256 HMAC over the exact bytes.
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
 
   app.useLogger(app.get(Logger));
   app.use(helmet());

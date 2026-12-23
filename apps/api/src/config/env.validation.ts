@@ -1,5 +1,13 @@
 import { plainToInstance } from 'class-transformer';
-import { IsBooleanString, IsIn, IsNumberString, IsString, MinLength, validateSync } from 'class-validator';
+import {
+  IsBooleanString,
+  IsIn,
+  IsNumberString,
+  IsOptional,
+  IsString,
+  MinLength,
+  validateSync,
+} from 'class-validator';
 
 /**
  * Fails fast on boot if required environment variables are missing or malformed, rather than
@@ -34,6 +42,15 @@ class EnvironmentVariables {
 
   @IsBooleanString()
   LOG_PRETTY!: string;
+
+  // Optional: pipeline works without these, just can't verify a real Meta webhook yet.
+  @IsOptional()
+  @IsString()
+  WHATSAPP_VERIFY_TOKEN?: string;
+
+  @IsOptional()
+  @IsString()
+  WHATSAPP_APP_SECRET?: string;
 }
 
 export function validateEnv(config: Record<string, unknown>): EnvironmentVariables {
