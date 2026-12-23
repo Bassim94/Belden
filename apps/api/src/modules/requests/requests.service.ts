@@ -121,7 +121,15 @@ export class RequestsService {
     }
 
     if (providerScopeIds.length > 0) {
-      return { ...base, assignedServiceProviderId: { in: providerScopeIds } };
+      // A provider sees requests it's already assigned to AND requests it's been invited to
+      // quote on (Phase 4) — the latter has no assignedServiceProviderId yet.
+      return {
+        ...base,
+        OR: [
+          { assignedServiceProviderId: { in: providerScopeIds } },
+          { quotationRequests: { some: { serviceProviderId: { in: providerScopeIds } } } },
+        ],
+      };
     }
 
     // No recognized scope — safe default is "see nothing" rather than accidentally org-wide.
@@ -411,25 +419,22 @@ export class RequestsService {
     if (to === RequestStatus.COMPLETED) terminalFields.completedAt = new Date();
     if (to === RequestStatus.CLOSED) terminalFields.closedAt = new Date();
 
-    const updated = await this.prisma.runInTransaction(async (tx) => {
-      const request = await tx.maintenanceRequest.update({
-        where: { id },
-        data: { status: to, ...terminalFields },
-      });
-      await tx.requestStatusHistory.create({
-        data: {
-          maintenanceRequestId: id,
-          previousStatus: from,
-          newStatus: to,
-          changedByUserId: principal.userId,
-          changedByRole: principal.roles[0]?.roleKey ?? 'UNKNOWN',
-          notes: dto.notes,
+    const updated = await this.prisma.runInTransaction((tx) =>
+      this.applyStatusTransition(
+        tx,
+        id,
+        from,
+        to,
+        {
+          userId: principal.userId,
+          role: principal.roles[0]?.roleKey ?? 'UNKNOWN',
           sourceApp,
           ipAddress,
+          notes: dto.notes,
         },
-      });
-      return request;
-    });
+        terminalFields,
+      ),
+    );
 
     await this.audit.log({
       userId: principal.userId,
@@ -444,5 +449,56 @@ export class RequestsService {
     });
 
     return this.redact(principal, updated);
+  }
+
+  /**
+   * Shared status-transition write path: validates against the lifecycle matrix, updates the
+   * request, and appends a `RequestStatusHistory` row — all inside the caller's transaction.
+   *
+   * `updateStatus()` above is one caller (the manual endpoint, matrix + permission checked
+   * there). The other callers are domain modules whose own actions drive a request forward —
+   * e.g. QuotationsService moving QUOTATION_REQUIRED → QUOTATION_REQUESTED when Ops invites a
+   * provider, or AWAITING_APPROVAL → APPROVED when an approver decides. Those modules enforce
+   * their own permission/band checks before calling this; this method only re-validates that
+   * the transition is legal per the matrix (defense in depth) and performs the write.
+   */
+  async applyStatusTransition(
+    tx: Prisma.TransactionClient,
+    requestId: string,
+    from: RequestStatus,
+    to: RequestStatus,
+    actor: {
+      // null = system-driven transition with no human actor (e.g. ApprovalPolicy auto-approve).
+      userId: string | null;
+      role: string;
+      sourceApp: SourceApp;
+      ipAddress?: string | null;
+      notes?: string;
+    },
+    extraFields: Prisma.MaintenanceRequestUpdateInput = {},
+  ) {
+    const sharedFrom = from as unknown as SharedRequestStatus;
+    const sharedTo = to as unknown as SharedRequestStatus;
+    if (!isValidRequestTransition(sharedFrom, sharedTo)) {
+      throw new BadRequestException(`Cannot transition from ${from} to ${to}`);
+    }
+
+    const request = await tx.maintenanceRequest.update({
+      where: { id: requestId },
+      data: { status: to, ...extraFields },
+    });
+    await tx.requestStatusHistory.create({
+      data: {
+        maintenanceRequestId: requestId,
+        previousStatus: from,
+        newStatus: to,
+        changedByUserId: actor.userId ?? 'SYSTEM',
+        changedByRole: actor.role,
+        notes: actor.notes,
+        sourceApp: actor.sourceApp,
+        ipAddress: actor.ipAddress ?? null,
+      },
+    });
+    return request;
   }
 }

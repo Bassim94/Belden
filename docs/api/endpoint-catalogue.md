@@ -93,14 +93,18 @@ See [whatsapp-intake.md](../integrations/whatsapp-intake.md) for the full design
 ## Quotations
 | Method | Path | Description |
 |---|---|---|
-| POST | /requests/:id/quotation-requests | Invite provider(s) |
-| POST | /quotation-requests/:id/respond | Provider accepts/declines |
-| POST | /quotation-requests/:id/quotations | Provider submits quotation (new version if exists) |
-| GET | /requests/:id/quotations/compare | Side-by-side comparison payload |
-| GET | /quotations/:id | Single quotation + version history |
-| POST | /quotations/:id/request-revision | Ops/PM requests changes |
-| POST | /quotations/:id/approve | Approve (permission + band checked) |
-| POST | /quotations/:id/reject | Reject with reason |
+| GET | /requests/:id/eligible-providers | **Implemented** (not in the original catalogue) — approved ServiceProviders covering the request's service category, for the invite picker |
+| POST | /requests/:id/quotation-requests | **Implemented** — invite one or more ServiceProviders; auto-transitions QUOTATION_REQUIRED → QUOTATION_REQUESTED on first invite |
+| GET | /requests/:id/quotation-requests | **Implemented** — list invitations + their quotations for a request (reviewer-scoped) |
+| GET | /quotation-requests | **Implemented** (not in the original catalogue) — the signed-in provider's own inbox of invitations across every request |
+| POST | /quotation-requests/:id/respond | **Implemented** — provider accepts/declines; provider-scoped (own invitation only) |
+| POST | /quotation-requests/:id/quotations | **Implemented** — provider submits quotation (new version if one already exists); totals (subtotal/VAT/total) computed server-side, never trusted from the client; auto-transitions QUOTATION_REQUESTED → QUOTATION_RECEIVED on first submission |
+| GET | /requests/:id/quotations/compare | **Implemented** — latest version per invited provider, sorted by total amount |
+| GET | /quotations/:id | **Implemented** — single quotation |
+| POST | /quotations/:id/request-revision | **Implemented** — reviewer asks for changes; quotation → REVISION_REQUESTED, request → QUOTATION_REQUESTED so the provider can resubmit |
+| POST | /quotations/:id/submit-for-approval | **Implemented** (not in the original catalogue — added to match status-transition-matrix.md's distinct "Quotation Received → Awaiting Approval" step) — routes to the `ApprovalPolicy` band covering the total amount; auto-approves immediately if the band says so, else creates a PENDING `QuotationApproval` |
+| POST | /quotations/:id/approve | **Implemented** — band-gated: SSA/ADM unconditionally, others only if their role matches the policy's `approverRoleKey`; approving rejects every other in-play quotation on the same request |
+| POST | /quotations/:id/reject | **Implemented** — same band gating as approve; terminally rejects the request with the given reason |
 
 ## Scheduling
 | Method | Path | Description |

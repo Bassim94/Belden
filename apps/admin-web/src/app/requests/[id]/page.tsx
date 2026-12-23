@@ -1,12 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { StatusBadge } from '@belden/ui-web';
+import { Button, Card, PageHeader, StatusBadge } from '@belden/ui-web';
 import { ApiError } from '@belden/api-client';
+import { ConsoleShell } from '@/components/ConsoleShell';
 import { apiClient, getStoredAccessToken } from '@/lib/api';
 import { priorityTone, statusTone } from '@/lib/request-tone';
+import { QuotationsSection } from './QuotationsSection';
 
 interface StatusHistoryEntry {
   id: string;
@@ -68,7 +70,6 @@ function apiBaseUrl(): string {
 
 export default function RequestDetailPage() {
   const params = useParams<{ id: string }>();
-  const router = useRouter();
   const [request, setRequest] = useState<RequestDetail | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -92,12 +93,8 @@ export default function RequestDetailPage() {
   }, [params.id]);
 
   useEffect(() => {
-    if (!getStoredAccessToken()) {
-      router.push('/login');
-      return;
-    }
     load();
-  }, [router, load]);
+  }, [load]);
 
   const submitTransition = async (): Promise<void> => {
     setSubmitting(true);
@@ -156,53 +153,56 @@ export default function RequestDetailPage() {
 
   if (error) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-10">
+      <ConsoleShell>
         <p className="text-sm text-red-600">{error}</p>
-      </main>
+      </ConsoleShell>
     );
   }
 
   if (!request) {
     return (
-      <main className="mx-auto max-w-3xl px-4 py-10">
-        <p className="text-sm text-gray-500">Loading…</p>
-      </main>
+      <ConsoleShell>
+        <p className="text-sm text-gray-500 dark:text-gray-400">Loading…</p>
+      </ConsoleShell>
     );
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-10">
-      <Link href="/requests" className="mb-4 inline-block text-sm text-brand-600 hover:underline">
+    <ConsoleShell>
+      <Link href="/requests" className="mb-4 inline-block text-sm text-brand-600 hover:underline dark:text-brand-400">
         ← All requests
       </Link>
 
-      <div className="mb-6 rounded-xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-900">
-        <div className="mb-3 flex items-center justify-between">
-          <h1 className="font-mono text-sm text-gray-500">{request.requestNumber}</h1>
-          <div className="flex gap-2">
+      <PageHeader
+        title={request.title}
+        description={request.requestNumber}
+        actions={
+          <>
             <StatusBadge label={request.priority} tone={priorityTone(request.priority)} />
             <StatusBadge label={request.status.replaceAll('_', ' ')} tone={statusTone(request.status)} />
-          </div>
-        </div>
-        <h2 className="mb-2 text-xl font-semibold">{request.title}</h2>
+          </>
+        }
+      />
+
+      <Card className="mb-6 p-6">
         <p className="mb-4 whitespace-pre-wrap text-sm text-gray-700 dark:text-gray-300">{request.description}</p>
         <dl className="grid grid-cols-2 gap-3 text-sm">
           <div>
-            <dt className="text-gray-500">Unit</dt>
+            <dt className="text-gray-500 dark:text-gray-400">Unit</dt>
             <dd>
               {request.building?.name} {request.unit ? `· ${request.unit.unitNumber}` : ''}
             </dd>
           </div>
           <div>
-            <dt className="text-gray-500">Category</dt>
+            <dt className="text-gray-500 dark:text-gray-400">Category</dt>
             <dd>{request.serviceCategory?.nameEn}</dd>
           </div>
           <div>
-            <dt className="text-gray-500">Source</dt>
+            <dt className="text-gray-500 dark:text-gray-400">Source</dt>
             <dd>{request.source}</dd>
           </div>
           <div>
-            <dt className="text-gray-500">Contact phone</dt>
+            <dt className="text-gray-500 dark:text-gray-400">Contact phone</dt>
             <dd>{request.contactPhone ?? '—'}</dd>
           </div>
         </dl>
@@ -212,29 +212,31 @@ export default function RequestDetailPage() {
             {request.internalNotes}
           </div>
         )}
-      </div>
+      </Card>
 
-      <div className="mb-6 rounded-xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-900">
-        <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Status history</h3>
+      <QuotationsSection requestId={request.id} requestStatus={request.status} onRequestChanged={load} />
+
+      <Card className="mb-6 p-6">
+        <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500 dark:text-gray-400">Status history</h3>
         <ol className="space-y-2">
           {request.statusHistory.map((h) => (
-            <li key={h.id} className="flex items-center gap-2 text-sm">
+            <li key={h.id} className="flex flex-wrap items-center gap-2 text-sm">
               <StatusBadge label={h.newStatus.replaceAll('_', ' ')} tone={statusTone(h.newStatus)} />
-              <span className="text-gray-500">by {h.changedByRole}</span>
+              <span className="text-gray-500 dark:text-gray-400">by {h.changedByRole}</span>
               <span className="text-xs text-gray-400">{new Date(h.occurredAt).toLocaleString()}</span>
-              {h.notes && <span className="text-gray-600">— {h.notes}</span>}
+              {h.notes && <span className="text-gray-600 dark:text-gray-300">— {h.notes}</span>}
             </li>
           ))}
         </ol>
-      </div>
+      </Card>
 
-      <div className="mb-6 rounded-xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-900">
-        <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Change status</h3>
+      <Card className="mb-6 p-6">
+        <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500 dark:text-gray-400">Change status</h3>
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={toStatus}
             onChange={(e) => setToStatus(e.target.value)}
-            className="rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-800"
+            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
           >
             {MANUAL_TRANSITIONS.map((t) => (
               <option key={t.value} value={t.value}>
@@ -246,38 +248,37 @@ export default function RequestDetailPage() {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Notes (optional)"
-            className="flex-1 min-w-[160px] rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-800"
+            className="min-w-[160px] flex-1 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
           />
           {REASON_FIELD[toStatus] && (
             <input
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="Reason (required)"
-              className="flex-1 min-w-[160px] rounded-md border border-gray-300 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-800"
+              className="min-w-[160px] flex-1 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900"
             />
           )}
-          <button
-            onClick={submitTransition}
-            disabled={submitting}
-            className="rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-60"
-          >
+          <Button onClick={submitTransition} disabled={submitting}>
             Apply
-          </button>
+          </Button>
         </div>
         {actionError && <p className="mt-2 text-sm text-red-600">{actionError}</p>}
-      </div>
+      </Card>
 
-      <div className="rounded-xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-900">
-        <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Photos &amp; videos</h3>
+      <Card className="p-6">
+        <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500 dark:text-gray-400">Photos &amp; videos</h3>
         <ul className="mb-3 space-y-1">
           {attachments.map((a) => (
             <li key={a.id}>
-              <button onClick={() => downloadAttachment(a)} className="text-sm text-brand-600 hover:underline">
+              <button
+                onClick={() => downloadAttachment(a)}
+                className="text-sm text-brand-600 hover:underline dark:text-brand-400"
+              >
                 {a.kind === 'IMAGE' ? '📷' : a.kind === 'VIDEO' ? '🎥' : '📄'} {a.fileName}
               </button>
             </li>
           ))}
-          {attachments.length === 0 && <li className="text-sm text-gray-500">No attachments yet.</li>}
+          {attachments.length === 0 && <li className="text-sm text-gray-500 dark:text-gray-400">No attachments yet.</li>}
         </ul>
         <input
           ref={fileInputRef}
@@ -290,8 +291,8 @@ export default function RequestDetailPage() {
           }}
           className="text-sm"
         />
-        {uploading && <p className="mt-2 text-sm text-gray-500">Uploading…</p>}
-      </div>
-    </main>
+        {uploading && <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">Uploading…</p>}
+      </Card>
+    </ConsoleShell>
   );
 }

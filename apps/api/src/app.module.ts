@@ -17,6 +17,7 @@ import { UsersModule } from './modules/users/users.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
 import { RequestsModule } from './modules/requests/requests.module';
+import { QuotationsModule } from './modules/quotations/quotations.module';
 import { AttachmentsModule } from './modules/attachments/attachments.module';
 import { WhatsappIntakeModule } from './modules/whatsapp-intake/whatsapp-intake.module';
 import { ServiceCategoriesModule } from './modules/service-categories/service-categories.module';
@@ -52,6 +53,7 @@ import { OccupanciesModule } from './modules/occupancies/occupancies.module';
     RolesModule,
     OrganizationsModule,
     RequestsModule,
+    QuotationsModule,
     AttachmentsModule,
     WhatsappIntakeModule,
     ServiceCategoriesModule,
