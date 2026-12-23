@@ -46,7 +46,13 @@ jobs:
         run: npm ci
 
       - name: Build shared packages
-        run: npm run build --workspace packages/shared-types --workspace packages/validation
+        run: >
+          npm run build
+          --workspace packages/shared-types
+          --workspace packages/validation
+          --workspace packages/api-client
+          --workspace packages/localization
+          --workspace packages/ui-web
 
       - name: Lint
         run: npm run lint --workspaces --if-present

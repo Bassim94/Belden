@@ -6,7 +6,12 @@
  */
 import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
-import { DEFAULT_ROLE_PERMISSIONS, Permission, SystemRoleKey } from '@belden/shared-types';
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  Permission,
+  SystemRoleKey,
+  SYSTEM_ROLE_DISPLAY_NAMES,
+} from '@belden/shared-types';
 
 const prisma = new PrismaClient();
 
@@ -32,22 +37,6 @@ const PERMISSION_GROUPS: Record<string, string> = {
   rating: 'Ratings',
 };
 
-const ROLE_NAMES: Record<SystemRoleKey, { en: string; ar: string }> = {
-  [SystemRoleKey.BELDEN_SUPER_ADMIN]: { en: 'Belden Super Administrator', ar: 'مدير بيلدن العام' },
-  [SystemRoleKey.BELDEN_ADMIN]: { en: 'Belden Administrator', ar: 'مدير بيلدن' },
-  [SystemRoleKey.BELDEN_OPS_AGENT]: { en: 'Belden Operations Agent', ar: 'موظف عمليات بيلدن' },
-  [SystemRoleKey.BELDEN_FINANCE]: { en: 'Belden Finance User', ar: 'موظف مالية بيلدن' },
-  [SystemRoleKey.BELDEN_CONTRACT_MANAGER]: { en: 'Belden Contract Manager', ar: 'مدير عقود بيلدن' },
-  [SystemRoleKey.PROPERTY_MANAGER_ADMIN]: { en: 'Property Manager Administrator', ar: 'مدير إدارة الأملاك' },
-  [SystemRoleKey.PROPERTY_MANAGER_USER]: { en: 'Property Manager User', ar: 'مستخدم إدارة الأملاك' },
-  [SystemRoleKey.BUILDING_OWNER]: { en: 'Building Owner', ar: 'مالك المبنى' },
-  [SystemRoleKey.SERVICE_PROVIDER_ADMIN]: { en: 'Service Provider Administrator', ar: 'مدير مزود الخدمة' },
-  [SystemRoleKey.SERVICE_PROVIDER_COORDINATOR]: { en: 'Service Provider Coordinator', ar: 'منسق مزود الخدمة' },
-  [SystemRoleKey.TECHNICIAN]: { en: 'Technician', ar: 'فني' },
-  [SystemRoleKey.RESIDENT]: { en: 'Resident', ar: 'ساكن' },
-  [SystemRoleKey.AUDITOR]: { en: 'Auditor', ar: 'مدقق' },
-};
-
 async function seedPermissions(): Promise<void> {
   for (const key of Object.values(Permission)) {
     const group = PERMISSION_GROUPS[key.split('.')[0]] ?? 'Other';
@@ -63,7 +52,7 @@ async function seedSystemRoles(): Promise<Record<string, string>> {
   const roleIdByKey: Record<string, string> = {};
 
   for (const roleKey of Object.values(SystemRoleKey)) {
-    const names = ROLE_NAMES[roleKey];
+    const names = SYSTEM_ROLE_DISPLAY_NAMES[roleKey];
 
     // Prisma's compound-unique upsert doesn't accept `null` for a nullable key component
     // (and Postgres treats each NULL as distinct for uniqueness purposes anyway), so system
@@ -264,6 +253,130 @@ async function seedPropertyFixture(orgId: string, roleIdByKey: Record<string, st
   return { propertyManager, building, floor, unit, resident };
 }
 
+const PROVIDER_ONE_ID = '00000000-0000-4000-8000-00000000f101';
+const PROVIDER_TWO_ID = '00000000-0000-4000-8000-00000000f102';
+
+/**
+ * Two demo ServiceProviders (both pre-APPROVED, both covering ELECTRICAL so they can be
+ * invited to quote on the seeded demo request), one provider-admin user per provider, and one
+ * property-manager-admin user scoped to the demo PropertyManager — so Phase 4's invite/respond/
+ * submit/approve flow has real counter-parties to exercise against, manually or in e2e tests.
+ */
+async function seedProvidersFixture(
+  orgId: string,
+  propertyManagerId: string,
+  serviceCategoryIdByKey: Record<string, string>,
+  roleIdByKey: Record<string, string>,
+) {
+  const passwordHash = await argon2.hash('BeldenDev!2026');
+
+  const providers = [
+    { id: PROVIDER_ONE_ID, legalName: 'Jeddah Electro Services Co.', email: 'provider1@belden.example', fullName: 'Fahad Al-Qahtani' },
+    { id: PROVIDER_TWO_ID, legalName: 'Red Sea Technical Works', email: 'provider2@belden.example', fullName: 'Omar Al-Zahrani' },
+  ];
+
+  for (const p of providers) {
+    const serviceProvider = await prisma.serviceProvider.upsert({
+      where: { id: p.id },
+      update: { legalName: p.legalName, status: 'APPROVED' },
+      create: { id: p.id, organizationId: orgId, legalName: p.legalName, status: 'APPROVED' },
+    });
+
+    await prisma.providerCategory.upsert({
+      where: {
+        serviceProviderId_serviceCategoryId: {
+          serviceProviderId: serviceProvider.id,
+          serviceCategoryId: serviceCategoryIdByKey.ELECTRICAL,
+        },
+      },
+      update: {},
+      create: {
+        serviceProviderId: serviceProvider.id,
+        serviceCategoryId: serviceCategoryIdByKey.ELECTRICAL,
+      },
+    });
+
+    const user = await prisma.user.upsert({
+      where: { email: p.email },
+      update: { fullName: p.fullName },
+      create: { organizationId: orgId, email: p.email, fullName: p.fullName, passwordHash, status: 'ACTIVE' },
+    });
+
+    const existingAssignment = await prisma.userRole.findFirst({
+      where: { userId: user.id, roleId: roleIdByKey[SystemRoleKey.SERVICE_PROVIDER_ADMIN] },
+    });
+    if (!existingAssignment) {
+      await prisma.userRole.create({
+        data: {
+          userId: user.id,
+          roleId: roleIdByKey[SystemRoleKey.SERVICE_PROVIDER_ADMIN],
+          scopeType: 'SERVICE_PROVIDER',
+          scopeId: serviceProvider.id,
+        },
+      });
+    }
+  }
+
+  const pmAdmin = await prisma.user.upsert({
+    where: { email: 'pm.admin@belden.example' },
+    update: { fullName: 'Lama Al-Otaibi' },
+    create: {
+      organizationId: orgId,
+      email: 'pm.admin@belden.example',
+      fullName: 'Lama Al-Otaibi',
+      passwordHash,
+      status: 'ACTIVE',
+    },
+  });
+  const existingPmAssignment = await prisma.userRole.findFirst({
+    where: { userId: pmAdmin.id, roleId: roleIdByKey[SystemRoleKey.PROPERTY_MANAGER_ADMIN] },
+  });
+  if (!existingPmAssignment) {
+    await prisma.userRole.create({
+      data: {
+        userId: pmAdmin.id,
+        roleId: roleIdByKey[SystemRoleKey.PROPERTY_MANAGER_ADMIN],
+        scopeType: 'PROPERTY_MANAGER',
+        scopeId: propertyManagerId,
+      },
+    });
+  }
+}
+
+/**
+ * Three approval bands (brief's amounts are in halalas; 100 = 1 SAR): small spend auto-approves
+ * at Ops-agent level, mid-size still routes to Ops-agent but needs a manual decision, and
+ * anything above 5,000 SAR escalates to a Property-Manager-Admin. SSA/ADM can always decide
+ * unconditionally regardless of band — enforced in QuotationsService, not here.
+ */
+async function seedApprovalPolicies(orgId: string) {
+  const bands: Array<{ id: string; minAmount: number | null; maxAmount: number | null; approverRoleKey: SystemRoleKey; autoApprove: boolean }> = [
+    { id: '00000000-0000-4000-8000-00000000f201', minAmount: 0, maxAmount: 50_000, approverRoleKey: SystemRoleKey.BELDEN_OPS_AGENT, autoApprove: true },
+    { id: '00000000-0000-4000-8000-00000000f202', minAmount: 50_001, maxAmount: 500_000, approverRoleKey: SystemRoleKey.BELDEN_OPS_AGENT, autoApprove: false },
+    { id: '00000000-0000-4000-8000-00000000f203', minAmount: 500_001, maxAmount: null, approverRoleKey: SystemRoleKey.PROPERTY_MANAGER_ADMIN, autoApprove: false },
+  ];
+
+  for (const b of bands) {
+    await prisma.approvalPolicy.upsert({
+      where: { id: b.id },
+      update: {
+        minAmount: b.minAmount,
+        maxAmount: b.maxAmount,
+        approverRoleKey: b.approverRoleKey,
+        autoApprove: b.autoApprove,
+      },
+      create: {
+        id: b.id,
+        organizationId: orgId,
+        minAmount: b.minAmount,
+        maxAmount: b.maxAmount,
+        approverRoleKey: b.approverRoleKey,
+        autoApprove: b.autoApprove,
+      },
+    });
+  }
+}
+
 async function main(): Promise<void> {
   console.log('Seeding permissions...');
   await seedPermissions();
@@ -275,13 +388,19 @@ async function main(): Promise<void> {
   const org = await seedDemoOrganization(roleIdByKey);
 
   console.log('Seeding service categories...');
-  await seedServiceCategories();
+  const serviceCategoryIdByKey = await seedServiceCategories();
 
   console.log('Seeding demo property manager / building / unit / resident...');
-  await seedPropertyFixture(org.id, roleIdByKey);
+  const { propertyManager } = await seedPropertyFixture(org.id, roleIdByKey);
+
+  console.log('Seeding demo service providers + approval policies...');
+  await seedProvidersFixture(org.id, propertyManager.id, serviceCategoryIdByKey, roleIdByKey);
+  await seedApprovalPolicies(org.id);
 
   console.log('Seed complete. Demo login: ops.agent@belden.example / BeldenDev!2026');
   console.log('Demo resident login: resident@belden.example / BeldenDev!2026 (phone +966500000001)');
+  console.log('Demo provider logins: provider1@belden.example, provider2@belden.example / BeldenDev!2026');
+  console.log('Demo PM-admin login: pm.admin@belden.example / BeldenDev!2026');
 }
 
 main()

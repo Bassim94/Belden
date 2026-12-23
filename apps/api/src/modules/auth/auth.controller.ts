@@ -5,6 +5,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { AuthenticatedPrincipal } from '../../common/types/authenticated-principal';
 import { resolveClientIp, resolveSourceApp } from '../../common/utils/source-app.util';
+import { PrismaService } from '../../prisma/prisma.service';
 import { AuthService } from './auth.service';
 import { LoginPasswordDto } from './dto/login-password.dto';
 import { RequestOtpDto } from './dto/request-otp.dto';
@@ -14,7 +15,10 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   @Post('login/password')
   @Public()
@@ -78,8 +82,12 @@ export class AuthController {
 
   @Get('me')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Current principal: user id, organization, roles, resolved permissions' })
-  me(@CurrentUser() principal: AuthenticatedPrincipal) {
-    return principal;
+  @ApiOperation({ summary: 'Current principal + display info: name, email, organization, roles, permissions' })
+  async me(@CurrentUser() principal: AuthenticatedPrincipal) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: principal.userId },
+      select: { fullName: true, email: true, phone: true },
+    });
+    return { ...principal, fullName: user?.fullName ?? null, email: user?.email ?? null, phone: user?.phone ?? null };
   }
 }
