@@ -17,6 +17,7 @@ import { SystemRoleKey } from '@belden/shared-types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestsService } from '../requests/requests.service';
+import { WorkOrdersService } from '../work-orders/work-orders.service';
 import type { AuthenticatedPrincipal } from '../../common/types/authenticated-principal';
 import type { InviteProvidersDto } from './dto/invite-providers.dto';
 import type { RespondQuotationRequestDto } from './dto/respond-quotation-request.dto';
@@ -43,6 +44,7 @@ export class QuotationsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly requestsService: RequestsService,
+    private readonly workOrdersService: WorkOrdersService,
   ) {}
 
   private providerScopeIds(principal: AuthenticatedPrincipal): string[] {
@@ -538,12 +540,12 @@ export class QuotationsService {
       );
 
       if (policy.autoApprove) {
-        await this.finalizeApproval(tx, quotation.id, quotation.maintenanceRequestId, {
-          userId: null,
-          role: 'SYSTEM',
-          sourceApp,
-          ipAddress,
-        });
+        await this.finalizeApproval(
+          tx,
+          { id: quotation.id, maintenanceRequestId: quotation.maintenanceRequestId, serviceProviderId: quotation.serviceProviderId },
+          { requestNumber: quotation.quotationRequest.request.requestNumber },
+          { userId: null, role: 'SYSTEM', sourceApp, ipAddress },
+        );
       }
 
       return { approval, autoApproved: policy.autoApprove };
@@ -606,11 +608,11 @@ export class QuotationsService {
   /** Shared terminal write path once a quotation is decided APPROVED — also used by auto-approve. */
   private async finalizeApproval(
     tx: Prisma.TransactionClient,
-    quotationId: string,
-    maintenanceRequestId: string,
+    quotation: { id: string; maintenanceRequestId: string; serviceProviderId: string },
+    request: { requestNumber: string },
     actor: { userId: string | null; role: string; sourceApp: SourceApp; ipAddress?: string | null },
   ) {
-    await this.conditionalQuotationUpdate(tx, quotationId, [QuotationStatus.UNDER_REVIEW], {
+    await this.conditionalQuotationUpdate(tx, quotation.id, [QuotationStatus.UNDER_REVIEW], {
       status: QuotationStatus.APPROVED,
       approvedAt: new Date(),
       approvedByUserId: actor.userId,
@@ -618,16 +620,25 @@ export class QuotationsService {
 
     await this.rejectSiblingQuotations(
       tx,
-      maintenanceRequestId,
-      quotationId,
+      quotation.maintenanceRequestId,
+      quotation.id,
       'Another quotation was approved for this request',
     );
 
     await this.requestsService.applyStatusTransition(
       tx,
-      maintenanceRequestId,
+      quotation.maintenanceRequestId,
       RequestStatus.AWAITING_APPROVAL,
       RequestStatus.APPROVED,
+      actor,
+    );
+
+    // Phase 5: a work order is created automatically and only upon quotation approval, linked
+    // to this exact approved quotation version, and drives the request APPROVED -> PROVIDER_ASSIGNED.
+    await this.workOrdersService.createForApprovedQuotation(
+      tx,
+      { id: quotation.id, serviceProviderId: quotation.serviceProviderId },
+      { id: quotation.maintenanceRequestId, requestNumber: request.requestNumber },
       actor,
     );
   }
@@ -678,12 +689,12 @@ export class QuotationsService {
         throw new ConflictException('This approval was already decided by another action');
       }
 
-      await this.finalizeApproval(tx, quotationId, quotation.maintenanceRequestId, {
-        userId: principal.userId,
-        role: principal.roles[0]?.roleKey ?? 'UNKNOWN',
-        sourceApp,
-        ipAddress,
-      });
+      await this.finalizeApproval(
+        tx,
+        { id: quotationId, maintenanceRequestId: quotation.maintenanceRequestId, serviceProviderId: quotation.serviceProviderId },
+        { requestNumber: quotation.quotationRequest.request.requestNumber },
+        { userId: principal.userId, role: principal.roles[0]?.roleKey ?? 'UNKNOWN', sourceApp, ipAddress },
+      );
     });
 
     await this.audit.log({

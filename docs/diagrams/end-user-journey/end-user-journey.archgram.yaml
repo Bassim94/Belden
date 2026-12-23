@@ -1,0 +1,77 @@
+archgram: 1
+title: Belden Platform — A Resident's Repair, Start to Finish
+description: >-
+  A resident only ever deals with the platform at two points: reporting the problem (and later
+  saying whether it's fixed) through Belden ops, and agreeing on a visit time with the
+  technician. Getting a quote, approving the spend and deciding who does the work all happen
+  behind the scenes between Belden ops, the service provider and its technician.
+direction: down
+nodes:
+  - { id: resident, kind: users, label: Resident, variant: external }
+  - {
+      id: ops,
+      kind: users,
+      label: Belden Ops,
+      note: "triages, invites providers, approves small quotes",
+      source: "../../../apps/api/src/modules/requests/requests.controller.ts#@Post()",
+    }
+  - {
+      id: provider,
+      kind: users,
+      label: Service Provider,
+      note: "quotes the job, assigns a technician",
+      source: "../../../apps/api/src/modules/quotations/quotations.controller.ts#@Post(':id/quotations')",
+    }
+  - {
+      id: technician,
+      kind: users,
+      label: Technician,
+      note: visits and does the repair,
+      source: "../../../apps/api/src/modules/work-orders/work-orders.service.ts#async assignTechnician(",
+    }
+edges:
+  - {
+      from: resident,
+      to: ops,
+      label: "reports a problem, later confirms the fix",
+      source:
+        [
+          "../../../apps/api/src/modules/requests/requests.controller.ts#@Post()",
+          "../../../apps/api/src/modules/work-orders/work-orders.service.ts#async confirmCompletion(",
+          "../../../apps/api/src/modules/work-orders/work-orders.service.ts#async requestRework(",
+        ],
+    }
+  - {
+      from: ops,
+      to: provider,
+      label: "requests & approves a quote",
+      source:
+        [
+          "../../../apps/api/src/modules/quotations/quotations.controller.ts#@Post('quotation-requests')",
+          "../../../apps/api/src/modules/quotations/quotations.service.ts#async approve(",
+        ],
+    }
+  - {
+      from: provider,
+      to: technician,
+      label: assigns the job,
+      source: "../../../apps/api/src/modules/work-orders/work-orders.service.ts#async assignTechnician(",
+    }
+  - {
+      from: technician,
+      to: resident,
+      label: "proposes a time, then does the work",
+      source:
+        [
+          "../../../apps/api/src/modules/scheduling/appointments.service.ts#async proposeAppointment(",
+          "../../../apps/api/src/modules/work-orders/work-orders.service.ts#diagnosis is required to mark a work order Completed",
+        ],
+    }
+  - {
+      from: resident,
+      to: technician,
+      label: confirms the time,
+      source: "../../../apps/api/src/modules/scheduling/appointments.service.ts#async confirmAppointment(",
+    }
+flows:
+  - { name: a repair request, steps: [resident, ops, provider, technician, resident] }
