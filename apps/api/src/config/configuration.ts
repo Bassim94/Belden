@@ -12,6 +12,8 @@ export interface AppConfig {
   otp: { ttlMinutes: number; maxAttempts: number };
   cors: { allowedOrigins: string[] };
   logging: { level: string; pretty: boolean };
+  whatsapp: { verifyToken: string; appSecret: string };
+  storage: { localRoot: string; maxUploadBytes: number };
 }
 
 export default (): AppConfig => ({
@@ -38,5 +40,13 @@ export default (): AppConfig => ({
   logging: {
     level: process.env.LOG_LEVEL ?? 'info',
     pretty: process.env.LOG_PRETTY === 'true',
+  },
+  whatsapp: {
+    verifyToken: process.env.WHATSAPP_VERIFY_TOKEN ?? '',
+    appSecret: process.env.WHATSAPP_APP_SECRET ?? '',
+  },
+  storage: {
+    localRoot: process.env.STORAGE_LOCAL_ROOT ?? './var/uploads',
+    maxUploadBytes: parseInt(process.env.STORAGE_MAX_UPLOAD_BYTES ?? `${50 * 1024 * 1024}`, 10),
   },
 });

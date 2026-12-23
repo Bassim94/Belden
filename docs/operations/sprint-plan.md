@@ -31,6 +31,16 @@ structure, sprint plan, risk register, open decisions. **Status: complete.**
 - Request listing/detail, Belden review/classification screens (admin-web).
 - Status workflow engine + transition matrix enforcement + status history.
 - Internal vs customer-visible notes.
+- **WhatsApp intake** (added mid-phase, per stakeholder request): residents can also raise a
+  ticket by messaging the Belden WhatsApp number directly — see
+  [whatsapp-intake.md](../integrations/whatsapp-intake.md). **Status: core slice complete** —
+  Requests CRUD + status engine + visibility scoping, the WhatsApp webhook + rule-based
+  classifier, the Attachments module (photo/video/PDF upload, any point in the lifecycle),
+  admin-web wired end-to-end (list, detail, status transitions, uploads — manually verified in
+  a real browser), and resident-mobile wired best-effort (no Flutter SDK in this environment to
+  verify). Deferred to later phases, same as the original plan: the transitions the matrix
+  marks as driven by Quotations/Scheduling/Work Orders (not yet built), SLA timers, and
+  notifications.
 
 ## Phase 4 — Quotations & Approvals (Sprint 5)
 - Provider invitations (provider-web inbox), quotation submission/revision.
@@ -61,3 +71,17 @@ Given the scope of a single working session, this session completes **Phase 0 in
 Organizations, enough to prove the pattern end-to-end: guarded endpoint → tenant scope →
 permission check → audit log → Swagger doc → test). Remaining Phase 2-8 modules follow the same
 established pattern and are the next increments of work.
+
+## Follow-on session's delivery (Phase 3 + WhatsApp intake)
+A later session delivered the Phase 3 slice above in full, plus the WhatsApp-intake addition
+and an attachments module the brief's Phase 3 scope already called for ("incl. attachment
+upload") but that hadn't been built yet. In order: the `RequestsModule` (CRUD, the matrix-aware
+status-transition engine in `packages/shared-types/src/request-actions.ts`, resident-vs-staff
+visibility scoping and note redaction), the `AttachmentsModule` (disk-backed `StorageService`
+behind an interface, swappable for S3/MinIO later), the `WhatsappIntakeModule` (Meta Cloud API
+webhook, HMAC signature verification, rule-based classifier), 20 passing e2e tests across all
+three, admin-web's requests list/detail pages wired to the real API (manually verified in a
+real browser via Playwright — login, list, status transition, file upload all confirmed
+working), and a best-effort resident-mobile wiring (unverified — no Flutter SDK in this
+environment). An animated architecture diagram of the whole flow is at
+[docs/diagrams/whatsapp-ticket-lifecycle](../diagrams/whatsapp-ticket-lifecycle/whatsapp-ticket-lifecycle.svg).

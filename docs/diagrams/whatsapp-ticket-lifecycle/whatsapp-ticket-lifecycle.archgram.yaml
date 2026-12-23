@@ -1,0 +1,163 @@
+archgram: 1
+title: WhatsApp-to-Ticket Automation
+description: >-
+  A resident messages the Belden WhatsApp number; the webhook verifies it, the intake
+  service resolves the sender and classifies the message, and a ticket is created in the
+  same Requests API that Belden staff use from Admin Web to triage it. Photos and video can
+  be attached by either side at any point, and messages from unrecognized numbers are
+  safely logged, never ticketed.
+direction: down
+nodes:
+  - { id: resident, kind: mobile, label: Resident, note: via WhatsApp, variant: external }
+  - { id: staff, kind: browser, label: Belden Staff, note: via Admin Web, variant: external }
+  - {
+      id: webhook,
+      kind: service,
+      label: WhatsApp Webhook,
+      tech: nestjs,
+      frame: platform,
+      source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.controller.ts",
+    }
+  - {
+      id: intake,
+      kind: service,
+      label: Intake + Classifier,
+      tech: nestjs,
+      frame: platform,
+      source:
+        [
+          "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.service.ts",
+          "../../../apps/api/src/modules/whatsapp-intake/classification-rules.ts",
+        ],
+    }
+  - {
+      id: adminweb,
+      kind: service,
+      label: Admin Web,
+      tech: nextdotjs,
+      frame: platform,
+      source:
+        [
+          "../../../apps/admin-web/src/app/requests/page.tsx",
+          "../../../apps/admin-web/src/app/requests/[id]/page.tsx",
+        ],
+    }
+  - {
+      id: requestsapi,
+      kind: service,
+      label: Requests API,
+      tech: nestjs,
+      frame: platform,
+      source:
+        [
+          "../../../apps/api/src/modules/requests/requests.controller.ts",
+          "../../../apps/api/src/modules/requests/requests.service.ts",
+        ],
+    }
+  - {
+      id: attachments,
+      kind: service,
+      label: Attachments Service,
+      tech: nestjs,
+      frame: platform,
+      source:
+        [
+          "../../../apps/api/src/modules/attachments/attachments.controller.ts",
+          "../../../apps/api/src/modules/attachments/attachments.service.ts",
+          "../../../apps/api/src/modules/attachments/storage/local-disk-storage.service.ts",
+        ],
+    }
+  - {
+      id: audit,
+      kind: service,
+      label: Audit Log,
+      tech: nestjs,
+      frame: platform,
+      source: "../../../apps/api/src/modules/audit/audit.service.ts",
+    }
+  - {
+      id: db,
+      kind: database,
+      label: PostgreSQL,
+      tech: postgresql,
+      frame: platform,
+      source:
+        [
+          "../../../apps/api/prisma/schema.prisma",
+          "../../../apps/api/src/prisma/prisma.service.ts",
+        ],
+    }
+frames:
+  - { id: platform, label: Belden Platform }
+edges:
+  - {
+      from: resident,
+      to: webhook,
+      label: WhatsApp message,
+      source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.controller.ts#async receive(",
+    }
+  - {
+      from: webhook,
+      to: intake,
+      label: handlePayload(),
+      source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.controller.ts#whatsappIntakeService.handlePayload(",
+    }
+  - {
+      from: intake,
+      to: requestsapi,
+      label: create ticket,
+      source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.service.ts#requestsService.createRequestRecord(",
+    }
+  - {
+      from: intake,
+      to: audit,
+      label: unrecognized sender,
+      source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.service.ts#whatsapp.unrecognized_sender",
+    }
+  - {
+      from: requestsapi,
+      to: db,
+      label: create / update request,
+      source: "../../../apps/api/src/modules/requests/requests.service.ts#tx.maintenanceRequest.create(",
+    }
+  - {
+      from: audit,
+      to: db,
+      label: write audit row,
+      source: "../../../apps/api/src/modules/audit/audit.service.ts#auditLog.create(",
+    }
+  - {
+      from: staff,
+      to: adminweb,
+      label: triage ticket,
+      source: "../../../apps/admin-web/src/app/requests/page.tsx#RequestsListPage",
+    }
+  - {
+      from: adminweb,
+      to: requestsapi,
+      label: PATCH status,
+      source: "../../../apps/admin-web/src/app/requests/[id]/page.tsx#apiClient.patch(`/requests/",
+    }
+  - {
+      from: resident,
+      to: attachments,
+      label: "upload photo/video",
+      source: "../../../apps/api/src/modules/attachments/attachments.controller.ts#residents may upload to their own",
+    }
+  - {
+      from: adminweb,
+      to: attachments,
+      label: upload via UI,
+      source: "../../../apps/admin-web/src/app/requests/[id]/page.tsx#const uploadFile =",
+    }
+  - {
+      from: attachments,
+      to: db,
+      label: save attachment,
+      source: "../../../apps/api/src/modules/attachments/attachments.service.ts#attachment.create(",
+    }
+flows:
+  - { name: WhatsApp message becomes a ticket, steps: [resident, webhook, intake, requestsapi, db] }
+  - { name: Staff triages and attaches evidence, steps: [staff, adminweb, [requestsapi, attachments], db] }
+  - { name: Resident uploads evidence directly, steps: [resident, attachments, db] }
+  - { name: "Unrecognized sender is logged, not ticketed", steps: [resident, webhook, intake, audit, db] }

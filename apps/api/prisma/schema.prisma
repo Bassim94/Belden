@@ -284,6 +284,7 @@ enum SourceApp {
   PROVIDER_WEB
   PROPERTY_MANAGER_WEB
   RESIDENT_MOBILE
+  WHATSAPP
   SYSTEM
 }
 
@@ -508,8 +509,19 @@ model Technician {
   @@map("technician")
 }
 
+/// One row per calendar year; `lastValue` increments atomically to mint request_number
+/// (BEL-YYYY-NNNNNN) without a gap-free-but-blocking global lock. Gaps are fine; duplicates
+/// are not — see RequestsService.generateRequestNumber().
+model RequestNumberSequence {
+  year      Int @id
+  lastValue Int @default(0) @map("last_value")
+
+  @@map("request_number_sequence")
+}
+
 model ServiceCategory {
   id                   String   @id @default(uuid())
+  key                  String   @unique
   parentId             String?  @map("parent_id")
   nameEn               String   @map("name_en")
   nameAr               String   @map("name_ar")
@@ -545,6 +557,7 @@ enum RequestSource {
   ADMIN_WEB
   PHONE
   EMAIL
+  WHATSAPP
 }
 
 enum RequestStatus {

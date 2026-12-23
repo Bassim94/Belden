@@ -207,9 +207,16 @@ for the Prisma schema in `apps/api/prisma/schema.prisma`.
 ### service_category
 | Column | Type | Notes |
 |---|---|---|
+| key | text unique | stable slug (e.g. `HVAC`, `GENERAL`); used by classifiers/seeds, never the display name |
 | parent_id | uuid FK→service_category nullable | null = top-level category |
 | name_en / name_ar | text | |
 | default_sla_policy_id | uuid FK→sla_policy nullable | |
+
+### request_number_sequence
+| Column | Type | Notes |
+|---|---|---|
+| year | int PK | calendar year |
+| last_value | int | atomically incremented to mint `request_number` |
 
 ## Maintenance Operations
 
@@ -228,7 +235,7 @@ for the Prisma schema in `apps/api/prisma/schema.prisma`.
 | title | text | |
 | description | text | |
 | priority | enum(LOW, MEDIUM, HIGH, URGENT) | |
-| source | enum(RESIDENT_APP, ADMIN_WEB, PHONE, EMAIL) | |
+| source | enum(RESIDENT_APP, ADMIN_WEB, PHONE, EMAIL, WHATSAPP) | |
 | status | enum(...23 statuses, see status-transition-matrix) | |
 | preferred_visit_windows | jsonb | array of {date, from, to} |
 | access_instructions | text nullable | |

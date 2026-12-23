@@ -16,6 +16,11 @@ import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { OrganizationsModule } from './modules/organizations/organizations.module';
+import { RequestsModule } from './modules/requests/requests.module';
+import { AttachmentsModule } from './modules/attachments/attachments.module';
+import { WhatsappIntakeModule } from './modules/whatsapp-intake/whatsapp-intake.module';
+import { ServiceCategoriesModule } from './modules/service-categories/service-categories.module';
+import { OccupanciesModule } from './modules/occupancies/occupancies.module';
 
 @Module({
   imports: [
@@ -46,6 +51,11 @@ import { OrganizationsModule } from './modules/organizations/organizations.modul
     UsersModule,
     RolesModule,
     OrganizationsModule,
+    RequestsModule,
+    AttachmentsModule,
+    WhatsappIntakeModule,
+    ServiceCategoriesModule,
+    OccupanciesModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
