@@ -185,7 +185,9 @@ describe('Quotations (e2e)', () => {
       const detail = await request(app.getHttpServer())
         .get(`/api/v1/requests/${requestId}`)
         .set('Authorization', `Bearer ${opsToken}`);
-      expect(detail.body.status).toBe('APPROVED');
+      // Phase 5: approval also auto-creates a work order and advances the request one step
+      // further than APPROVED — see work-orders.e2e-spec.ts for that cascade's own coverage.
+      expect(detail.body.status).toBe('PROVIDER_ASSIGNED');
     });
   });
 
@@ -250,7 +252,9 @@ describe('Quotations (e2e)', () => {
       const detail = await request(app.getHttpServer())
         .get(`/api/v1/requests/${requestId}`)
         .set('Authorization', `Bearer ${opsToken}`);
-      expect(detail.body.status).toBe('APPROVED');
+      // Phase 5: approval also auto-creates a work order and advances the request one step
+      // further than APPROVED — see work-orders.e2e-spec.ts for that cascade's own coverage.
+      expect(detail.body.status).toBe('PROVIDER_ASSIGNED');
     });
   });
 

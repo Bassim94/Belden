@@ -1,0 +1,104 @@
+archgram: 1
+title: Belden Platform — Maintenance-Request Pipeline (Module Wiring)
+description: >-
+  Inside the API, the maintenance-request pipeline is six NestJS modules calling each other's
+  services directly (constructor injection), never reaching into another module's Prisma
+  models. A ticket can start from WhatsApp or the Requests API itself; Quotations and
+  Attachments both depend on Work Orders, but Work Orders depends on nothing but Requests — the
+  graph is one-directional, so Phase 5 added no circular dependency.
+direction: auto
+nodes:
+  - {
+      id: whatsapp,
+      kind: service,
+      label: WhatsApp Intake,
+      tech: nestjs,
+      source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.service.ts",
+    }
+  - {
+      id: requests,
+      kind: service,
+      label: Requests,
+      note: owns MaintenanceRequest + its status engine,
+      tech: nestjs,
+      source: "../../../apps/api/src/modules/requests/requests.service.ts",
+    }
+  - {
+      id: quotations,
+      kind: service,
+      label: Quotations,
+      note: owns Quotation + QuotationApproval,
+      tech: nestjs,
+      source: "../../../apps/api/src/modules/quotations/quotations.service.ts",
+    }
+  - {
+      id: scheduling,
+      kind: service,
+      label: Scheduling,
+      note: owns Appointment,
+      tech: nestjs,
+      source: "../../../apps/api/src/modules/scheduling/appointments.service.ts",
+    }
+  - {
+      id: workorders,
+      kind: service,
+      label: Work Orders,
+      note: owns WorkOrder + Rating,
+      tech: nestjs,
+      source: "../../../apps/api/src/modules/work-orders/work-orders.service.ts",
+    }
+  - {
+      id: attachments,
+      kind: service,
+      label: Attachments,
+      note: owns Attachment (photos/video),
+      tech: nestjs,
+      source: "../../../apps/api/src/modules/attachments/attachments.service.ts",
+    }
+edges:
+  - {
+      from: whatsapp,
+      to: requests,
+      label: create ticket,
+      source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.service.ts#this.requestsService.createRequestRecord(",
+    }
+  - {
+      from: quotations,
+      to: requests,
+      label: advance status,
+      source: "../../../apps/api/src/modules/quotations/quotations.service.ts#await this.requestsService.applyStatusTransition(",
+    }
+  - {
+      from: quotations,
+      to: workorders,
+      label: create on approval,
+      source: "../../../apps/api/src/modules/quotations/quotations.service.ts#await this.workOrdersService.createForApprovedQuotation(",
+    }
+  - {
+      from: scheduling,
+      to: requests,
+      label: advance status,
+      source: "../../../apps/api/src/modules/scheduling/appointments.service.ts#await this.requestsService.applyStatusTransition(",
+    }
+  - {
+      from: workorders,
+      to: requests,
+      label: advance status,
+      source: "../../../apps/api/src/modules/work-orders/work-orders.service.ts#await this.requestsService.applyStatusTransition(",
+    }
+  - {
+      from: attachments,
+      to: requests,
+      label: check visibility,
+      source: "../../../apps/api/src/modules/attachments/attachments.service.ts#await this.requestsService.findByIdScoped(principal, requestId);",
+    }
+  - {
+      from: attachments,
+      to: workorders,
+      label: check visibility,
+      source: "../../../apps/api/src/modules/attachments/attachments.service.ts#await this.workOrdersService.findOne(principal, workOrderId);",
+    }
+flows:
+  - { name: a WhatsApp message becomes a ticket, steps: [whatsapp, requests] }
+  - { name: approving a quotation creates the work order, steps: [quotations, [requests, workorders]] }
+  - { name: an upload checks visibility first, steps: [attachments, [requests, workorders]] }

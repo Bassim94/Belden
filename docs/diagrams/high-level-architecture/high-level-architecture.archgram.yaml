@@ -1,0 +1,93 @@
+archgram: 1
+title: Belden Platform — High-Level Architecture
+description: >-
+  Four client apps — a Flutter app for residents and three Next.js portals for Belden staff,
+  service providers and property managers — all talk to one NestJS API over REST. The API is a
+  single modular monolith (no microservices): it is the only thing that touches Postgres, and
+  the only inbound door for WhatsApp messages from residents. Redis is live but today only
+  backs the health check — no caching or queues are wired yet.
+direction: right
+nodes:
+  - {
+      id: resident,
+      kind: mobile,
+      label: Resident Mobile,
+      note: Flutter · residents,
+      tech: flutter,
+      frame: clients,
+      source: "../../../apps/resident-mobile/lib/services/api_client.dart",
+    }
+  - {
+      id: adminweb,
+      kind: browser,
+      label: Admin Web,
+      note: Next.js · Belden staff,
+      tech: nextdotjs,
+      frame: clients,
+      source: "../../../apps/admin-web/src/lib/api.ts",
+    }
+  - {
+      id: providerweb,
+      kind: browser,
+      label: Provider Web,
+      note: Next.js · service providers,
+      tech: nextdotjs,
+      frame: clients,
+      source: "../../../apps/provider-web/src/lib/api.ts",
+    }
+  - {
+      id: pmweb,
+      kind: browser,
+      label: Property Manager Web,
+      note: Next.js · property managers,
+      tech: nextdotjs,
+      frame: clients,
+      source: "../../../apps/property-manager-web/src/lib/api.ts",
+    }
+  - {
+      id: whatsapp,
+      kind: service,
+      label: WhatsApp Business API,
+      variant: external,
+      source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.controller.ts#@Post('webhook')",
+    }
+  - {
+      id: api,
+      kind: service,
+      label: Belden API,
+      note: NestJS modular monolith,
+      tech: nestjs,
+      frame: platform,
+      source: "../../../apps/api/src/main.ts#NestFactory.create(AppModule",
+    }
+  - {
+      id: postgres,
+      kind: database,
+      label: PostgreSQL,
+      tech: postgresql,
+      frame: platform,
+      source: "../../../apps/api/src/prisma/prisma.service.ts#this.$connect(",
+    }
+  - {
+      id: redis,
+      kind: cache,
+      label: Redis,
+      note: health check only,
+      tech: redis,
+      frame: platform,
+      source: "../../../apps/api/src/redis/redis.service.ts#new Redis(",
+    }
+frames:
+  - { id: clients, label: Client Apps }
+  - { id: platform, label: Belden Platform (apps/api) }
+edges:
+  - { from: resident, to: api, label: REST /api/v1, source: "../../../apps/resident-mobile/lib/services/api_client.dart" }
+  - { from: adminweb, to: api, label: REST /api/v1, source: "../../../apps/admin-web/src/lib/api.ts#BeldenApiClient" }
+  - { from: providerweb, to: api, label: REST /api/v1, source: "../../../apps/provider-web/src/lib/api.ts#BeldenApiClient" }
+  - { from: pmweb, to: api, label: REST /api/v1, source: "../../../apps/property-manager-web/src/lib/api.ts#BeldenApiClient" }
+  - { from: whatsapp, to: api, label: inbound webhook, source: "../../../apps/api/src/modules/whatsapp-intake/whatsapp-intake.controller.ts#@Post('webhook')" }
+  - { from: api, to: postgres, label: Prisma, source: "../../../apps/api/src/prisma/prisma.service.ts#this.$connect(" }
+  - { from: api, to: redis, label: ping, source: "../../../apps/api/src/modules/health/health.controller.ts#this.redis.client.ping(" }
+flows:
+  - { name: a resident's request, steps: [resident, api, postgres] }
+  - { name: a WhatsApp message, steps: [whatsapp, api, postgres] }
