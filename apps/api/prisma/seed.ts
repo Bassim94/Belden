@@ -4,7 +4,7 @@
  * the e2e test suite have a known starting fixture. Safe to re-run — every write is an
  * upsert or a guarded create.
  */
-import { PrismaClient } from '@prisma/client';
+import { Locale, NotificationChannel, PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -437,6 +437,56 @@ async function seedApprovalPolicies(orgId: string) {
   }
 }
 
+async function seedSlaAndNotifications(orgId: string) {
+  await prisma.slaPolicy.upsert({
+    where: { id: '00000000-0000-4000-8000-00000000f301' },
+    update: {
+      responseMinutes: 60,
+      firstResponseMinutes: 60,
+      resolutionMinutes: 1_440,
+      warningThresholdPct: 80,
+    },
+    create: {
+      id: '00000000-0000-4000-8000-00000000f301',
+      organizationId: orgId,
+      responseMinutes: 60,
+      firstResponseMinutes: 60,
+      resolutionMinutes: 1_440,
+      warningThresholdPct: 80,
+    },
+  });
+
+  const templates: Array<{ eventType: string; subject: string; body: string }> = [
+    {
+      eventType: 'REQUEST_STATUS_CHANGED',
+      subject: 'Request {{requestNumber}} updated',
+      body: 'Your request {{requestNumber}} is now {{status}}.',
+    },
+    {
+      eventType: 'SLA_BREACH',
+      subject: 'SLA breach on {{requestNumber}}',
+      body: 'Request {{requestNumber}} has breached its {{stage}} SLA target.',
+    },
+    {
+      eventType: 'CONTRACT_EXPIRING',
+      subject: 'Contract {{contractNumber}} is expiring soon',
+      body: 'Contract {{contractNumber}} is due for renewal on {{renewalDate}}.',
+    },
+    {
+      eventType: 'INVOICE_OVERDUE',
+      subject: 'Invoice {{invoiceNumber}} is overdue',
+      body: 'Invoice {{invoiceNumber}} is past its due date and is now overdue.',
+    },
+  ];
+  for (const t of templates) {
+    await prisma.notificationTemplate.upsert({
+      where: { eventType_locale_channel: { eventType: t.eventType, locale: Locale.en, channel: NotificationChannel.IN_APP } },
+      update: { subject: t.subject, body: t.body },
+      create: { eventType: t.eventType, locale: Locale.en, channel: NotificationChannel.IN_APP, subject: t.subject, body: t.body },
+    });
+  }
+}
+
 async function main(): Promise<void> {
   console.log('Seeding permissions...');
   await seedPermissions();
@@ -456,6 +506,9 @@ async function main(): Promise<void> {
   console.log('Seeding demo service providers + approval policies...');
   await seedProvidersFixture(org.id, propertyManager.id, serviceCategoryIdByKey, roleIdByKey);
   await seedApprovalPolicies(org.id);
+
+  console.log('Seeding default SLA policy + notification templates...');
+  await seedSlaAndNotifications(org.id);
 
   console.log('Seed complete. Demo login: ops.agent@belden.example / BeldenDev!2026');
   console.log('Demo resident login: resident@belden.example / BeldenDev!2026 (phone +966500000001)');

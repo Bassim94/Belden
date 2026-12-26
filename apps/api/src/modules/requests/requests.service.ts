@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -20,6 +21,8 @@ import {
 } from '@belden/shared-types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { SlaService } from '../sla/sla.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import type { AuthenticatedPrincipal } from '../../common/types/authenticated-principal';
 import type { CreateRequestDto } from './dto/create-request.dto';
 import type { UpdateRequestDto } from './dto/update-request.dto';
@@ -58,9 +61,13 @@ const RESIDENT_UPDATABLE_FIELDS = ['accessInstructions', 'contactPhone', 'contac
 
 @Injectable()
 export class RequestsService {
+  private readonly logger = new Logger(RequestsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly sla: SlaService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private isResidentOnly(principal: AuthenticatedPrincipal): boolean {
@@ -344,6 +351,21 @@ export class RequestsService {
         },
       });
 
+      // Best-effort: resolving/starting SLA timers must never block a request from being
+      // created — a missing/misconfigured policy just means this request isn't SLA-tracked.
+      try {
+        await this.sla.onRequestCreated(tx, {
+          id: request.id,
+          organizationId: request.organizationId,
+          buildingId: request.buildingId,
+          propertyManagerId: request.propertyManagerId,
+          serviceCategoryId: request.serviceCategoryId,
+          priority: request.priority,
+        });
+      } catch (error) {
+        this.logger.warn(`SLA policy resolution failed for request ${request.id}: ${(error as Error).message}`);
+      }
+
       return request;
     });
 
@@ -531,6 +553,26 @@ export class RequestsService {
         ipAddress: actor.ipAddress ?? null,
       },
     });
+
+    // Both are cross-cutting side effects of a status change, not the status change itself —
+    // best-effort so neither can ever block or roll back the transition they're reacting to.
+    try {
+      await this.sla.onStatusTransition(tx, requestId, from, to, actor.userId);
+    } catch (error) {
+      this.logger.warn(`SLA timer update failed for request ${requestId} (${from} -> ${to}): ${(error as Error).message}`);
+    }
+    try {
+      await this.notifications.notifyInTx(tx, {
+        userId: request.residentUserId,
+        eventType: 'REQUEST_STATUS_CHANGED',
+        placeholders: { requestNumber: request.requestNumber, status: to },
+        relatedEntityType: 'maintenance_request',
+        relatedEntityId: requestId,
+      });
+    } catch (error) {
+      this.logger.warn(`Status-change notification failed for request ${requestId}: ${(error as Error).message}`);
+    }
+
     return request;
   }
 }
