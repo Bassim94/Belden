@@ -4,6 +4,7 @@ import { SystemRoleKey } from '@belden/shared-types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestsService } from '../requests/requests.service';
+import { WorkOrdersService } from '../work-orders/work-orders.service';
 import type { AuthenticatedPrincipal } from '../../common/types/authenticated-principal';
 import type { ProposeAppointmentDto } from './dto/propose-appointment.dto';
 import type { CancelAppointmentDto } from './dto/cancel-appointment.dto';
@@ -26,6 +27,7 @@ export class AppointmentsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly requestsService: RequestsService,
+    private readonly workOrdersService: WorkOrdersService,
   ) {}
 
   private isResidentOnly(principal: AuthenticatedPrincipal): boolean {
@@ -114,6 +116,101 @@ export class AppointmentsService {
     return appointment;
   }
 
+  /** Tomorrow at 10:00 UTC, a 1-hour window — a simple, deterministic default slot for
+   *  auto-dispatch. The resident can reschedule via the normal endpoint if it doesn't suit them. */
+  private nextDefaultSlot(): { proposedStart: Date; proposedEnd: Date } {
+    const proposedStart = new Date();
+    proposedStart.setUTCDate(proposedStart.getUTCDate() + 1);
+    proposedStart.setUTCHours(10, 0, 0, 0);
+    const proposedEnd = new Date(proposedStart.getTime() + 60 * 60 * 1000);
+    return { proposedStart, proposedEnd };
+  }
+
+  /**
+   * Auto-dispatch's scheduling half: proposes a visit slot on the provider's behalf and
+   * immediately auto-confirms the PM/ops side of the two-sided handshake, within one
+   * transaction — exactly the same two recorded steps (PROPOSED, then PM_CONFIRMED) a human
+   * ops agent would leave, just automatic. The resident's own confirmation, via the normal
+   * confirmAppointment endpoint, is the only step left for a person — it's their calendar to
+   * agree to, not ours to assume.
+   */
+  async autoProposeAndPmConfirm(requestId: string): Promise<{ appointmentId: string } | null> {
+    const { proposedStart, proposedEnd } = this.nextDefaultSlot();
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const request = await tx.maintenanceRequest.findUniqueOrThrow({ where: { id: requestId } });
+      if (request.status !== RequestStatus.PROVIDER_ASSIGNED) return null;
+
+      const approvedQuotation = await tx.quotation.findFirst({
+        where: { maintenanceRequestId: requestId, status: 'APPROVED' },
+      });
+
+      const created = await tx.appointment.create({
+        data: {
+          maintenanceRequestId: requestId,
+          quotationId: approvedQuotation?.id,
+          proposedByUserId: 'SYSTEM',
+          proposedStart,
+          proposedEnd,
+        },
+      });
+
+      await tx.appointmentHistory.create({
+        data: {
+          appointmentId: created.id,
+          previousStatus: null,
+          newStatus: AppointmentStatus.PROPOSED,
+          changedByUserId: 'SYSTEM',
+        },
+      });
+
+      await this.requestsService.applyStatusTransition(
+        tx,
+        requestId,
+        RequestStatus.PROVIDER_ASSIGNED,
+        RequestStatus.VISIT_PROPOSED,
+        {
+          userId: null,
+          role: 'SYSTEM',
+          sourceApp: SourceApp.WHATSAPP,
+          notes: `Auto-dispatch: visit proposed for ${proposedStart.toISOString()}–${proposedEnd.toISOString()}`,
+        },
+      );
+
+      await tx.appointment.update({
+        where: { id: created.id },
+        data: { status: AppointmentStatus.PM_CONFIRMED },
+      });
+
+      await tx.appointmentHistory.create({
+        data: {
+          appointmentId: created.id,
+          previousStatus: AppointmentStatus.PROPOSED,
+          newStatus: AppointmentStatus.PM_CONFIRMED,
+          changedByUserId: 'SYSTEM',
+          reason: 'Auto-dispatch: pre-agreed standard job, no manual ops review needed',
+        },
+      });
+
+      return { appointmentId: created.id, organizationId: request.organizationId };
+    });
+
+    if (!result) return null;
+
+    await this.audit.log({
+      userId: null,
+      organizationId: result.organizationId,
+      action: 'appointment.auto_propose_pm_confirm',
+      entityType: 'appointment',
+      entityId: result.appointmentId,
+      newValue: { requestId, proposedStart, proposedEnd },
+      ipAddress: null,
+      sourceApp: SourceApp.WHATSAPP,
+    });
+
+    return { appointmentId: result.appointmentId };
+  }
+
   /**
    * Two-sided handshake: a resident and a PM/ops principal each confirm independently. The
    * first confirmation records which side confirmed (RESIDENT_CONFIRMED/PM_CONFIRMED); the
@@ -171,6 +268,16 @@ export class AppointmentsService {
           RequestStatus.VISIT_PROPOSED,
           RequestStatus.VISIT_SCHEDULED,
           { userId: principal.userId, role: principal.roles[0]?.roleKey ?? 'UNKNOWN', sourceApp, ipAddress },
+        );
+
+        // Auto-dispatch's last step: if this work order was auto-dispatched and still has no
+        // technician, assign one now — no ops click needed. A no-op for every ordinary,
+        // manually-dispatched work order.
+        await this.workOrdersService.autoAssignTechnicianIfEligible(
+          tx,
+          appointment.maintenanceRequestId,
+          { proposedStart: appointment.proposedStart, proposedEnd: appointment.proposedEnd },
+          { userId: null, role: 'SYSTEM', sourceApp, ipAddress },
         );
       }
     });

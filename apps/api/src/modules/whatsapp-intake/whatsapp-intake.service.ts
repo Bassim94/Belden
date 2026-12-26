@@ -6,6 +6,8 @@ import { normalizeSaudiMobile } from '@belden/validation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RequestsService } from '../requests/requests.service';
+import { QuotationsService } from '../quotations/quotations.service';
+import { AppointmentsService } from '../scheduling/appointments.service';
 import { classifyMessage, FALLBACK_CATEGORY_KEY } from './classification-rules';
 import type { AppConfig } from '../../config/configuration';
 import type { WhatsappWebhookPayload } from './whatsapp-webhook-payload.interface';
@@ -19,6 +21,8 @@ export class WhatsappIntakeService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly requestsService: RequestsService,
+    private readonly quotationsService: QuotationsService,
+    private readonly appointmentsService: AppointmentsService,
   ) {}
 
   /** GET /webhook verification handshake — see Meta's Cloud API webhook setup docs. */
@@ -98,7 +102,7 @@ export class WhatsappIntakeService {
       return;
     }
 
-    await this.requestsService.createRequestRecord({
+    const request = await this.requestsService.createRequestRecord({
       organizationId: resident.organizationId,
       unitId: occupancy.unitId,
       residentUserId: resident.id,
@@ -115,5 +119,48 @@ export class WhatsappIntakeService {
       actorUserId: null,
       ipAddress,
     });
+
+    // "Clear" request = confidently classified (a real keyword matched, not the GENERAL
+    // fallback). Only then do we even look for a provider willing to auto-dispatch it.
+    if (classification.matchedKeyword) {
+      await this.tryAutoDispatch(request, category.id);
+    }
+  }
+
+  /**
+   * Best-effort: finds a provider that has opted into auto-dispatch for this category (a
+   * configured ProviderCategory.standardRateAmount) and, if one exists, auto-quotes, auto-
+   * approves and auto-proposes a visit time for it. Any failure here must never break WhatsApp
+   * intake itself — the ticket is already created and that's the part that must always succeed;
+   * worst case, it just sits for ops to triage manually, exactly as it would without this.
+   */
+  private async tryAutoDispatch(
+    request: { id: string; requestNumber: string; organizationId: string; propertyManagerId: string },
+    serviceCategoryId: string,
+  ): Promise<void> {
+    try {
+      const providerCategory = await this.prisma.providerCategory.findFirst({
+        where: {
+          serviceCategoryId,
+          standardRateAmount: { not: null },
+          serviceProvider: { organizationId: request.organizationId, status: 'APPROVED', deletedAt: null },
+        },
+        orderBy: { id: 'asc' },
+      });
+      if (!providerCategory || providerCategory.standardRateAmount == null) return;
+
+      const dispatched = await this.quotationsService.autoDispatchQuotation(
+        request,
+        providerCategory.serviceProviderId,
+        providerCategory.standardRateAmount,
+      );
+      if (!dispatched) return;
+
+      await this.appointmentsService.autoProposeAndPmConfirm(request.id);
+    } catch (error) {
+      this.logger.warn(
+        `Auto-dispatch failed for request ${request.id} — falling back to manual triage: ${(error as Error).message}`,
+      );
+    }
   }
 }

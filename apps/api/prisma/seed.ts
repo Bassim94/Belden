@@ -307,10 +307,15 @@ async function seedProvidersFixture(
           serviceCategoryId: serviceCategoryIdByKey.ELECTRICAL,
         },
       },
-      update: {},
+      // Only provider 1 has opted into auto-dispatch (a pre-agreed flat rate for simple,
+      // confidently-classified ELECTRICAL jobs from WhatsApp) — 200 SAR, comfortably inside the
+      // auto-approve policy band seeded below. Provider 2 stays on the normal manual quote flow,
+      // so both paths have a real demo fixture.
+      update: { standardRateAmount: p.id === PROVIDER_ONE_ID ? 20_000 : null },
       create: {
         serviceProviderId: serviceProvider.id,
         serviceCategoryId: serviceCategoryIdByKey.ELECTRICAL,
+        standardRateAmount: p.id === PROVIDER_ONE_ID ? 20_000 : null,
       },
     });
 

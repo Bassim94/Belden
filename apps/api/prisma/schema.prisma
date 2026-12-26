@@ -486,6 +486,10 @@ model ProviderCategory {
   id                 String @id @default(uuid())
   serviceProviderId  String @map("service_provider_id")
   serviceCategoryId  String @map("service_category_id")
+  /// Pre-agreed flat rate (halalas) for simple, confidently-classified jobs in this category.
+  /// Opt-in: null means this provider+category never auto-dispatches, and every request still
+  /// goes through the normal manual invite/quote/approve flow.
+  standardRateAmount Int?   @map("standard_rate_amount")
 
   serviceProvider ServiceProvider @relation(fields: [serviceProviderId], references: [id], onDelete: Cascade)
   serviceCategory ServiceCategory @relation(fields: [serviceCategoryId], references: [id], onDelete: Cascade)
@@ -1043,6 +1047,10 @@ model WorkOrder {
   residentSignatureKey                  String?         @map("resident_signature_key")
   reworkStatus                          ReworkStatus    @default(NONE) @map("rework_status")
   reworkReason                           String?         @map("rework_reason")
+  /// True only for work orders created by the WhatsApp clear-request auto-dispatch path — tells
+  /// the appointment-confirm handler to auto-assign a technician once the resident confirms,
+  /// instead of waiting for a manual assign-technician call.
+  autoDispatched                        Boolean         @default(false) @map("auto_dispatched")
   createdAt                              DateTime        @default(now()) @map("created_at")
   updatedAt                              DateTime        @updatedAt @map("updated_at")
 

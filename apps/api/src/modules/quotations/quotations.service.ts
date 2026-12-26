@@ -611,6 +611,7 @@ export class QuotationsService {
     quotation: { id: string; maintenanceRequestId: string; serviceProviderId: string },
     request: { requestNumber: string },
     actor: { userId: string | null; role: string; sourceApp: SourceApp; ipAddress?: string | null },
+    autoDispatched = false,
   ) {
     await this.conditionalQuotationUpdate(tx, quotation.id, [QuotationStatus.UNDER_REVIEW], {
       status: QuotationStatus.APPROVED,
@@ -640,6 +641,7 @@ export class QuotationsService {
       { id: quotation.id, serviceProviderId: quotation.serviceProviderId },
       { id: quotation.maintenanceRequestId, requestNumber: request.requestNumber },
       actor,
+      autoDispatched,
     );
   }
 
@@ -780,5 +782,128 @@ export class QuotationsService {
     });
 
     return this.prisma.quotation.findUniqueOrThrow({ where: { id: quotationId } });
+  }
+
+  /** Same subtotal/vatAmount/totalAmount formula as computeTotals, for a single flat rate. */
+  private standardRateTotals(standardRateAmount: number) {
+    const vatPercentage = 15;
+    const subtotal = standardRateAmount;
+    const vatAmount = Math.round((subtotal * vatPercentage) / 100);
+    return { subtotal, vatPercentage, vatAmount, totalAmount: subtotal + vatAmount };
+  }
+
+  /**
+   * Auto-dispatch for a confidently-classified ("clear") WhatsApp request: generates and
+   * auto-approves a quotation at the provider's pre-agreed standard rate for this category,
+   * without a human inviting a provider or deciding on a price. Every status this request
+   * passes through, and every record (QuotationRequest, Quotation, QuotationApproval), is the
+   * same one a manual flow would leave behind — only the timing and the actor (SYSTEM) differ.
+   *
+   * Only proceeds if a real ApprovalPolicy band with `autoApprove: true` covers the standard
+   * rate's total; otherwise returns null and makes no writes at all, leaving the request at
+   * SUBMITTED for Belden ops to triage normally, exactly as if auto-dispatch had never been
+   * attempted.
+   */
+  async autoDispatchQuotation(
+    request: { id: string; requestNumber: string; organizationId: string; propertyManagerId: string },
+    serviceProviderId: string,
+    standardRateAmount: number,
+  ): Promise<{ workOrderId: string; quotationId: string } | null> {
+    const totals = this.standardRateTotals(standardRateAmount);
+    const policy = await this.resolvePolicy(this.prisma as Prisma.TransactionClient, request.organizationId, totals.totalAmount);
+    if (!policy || !policy.autoApprove) return null;
+
+    const actor = { userId: null, role: 'SYSTEM', sourceApp: SourceApp.WHATSAPP, ipAddress: null };
+
+    const result = await this.prisma.runInTransaction(async (tx) => {
+      const fresh = await tx.maintenanceRequest.findUniqueOrThrow({ where: { id: request.id } });
+      if (fresh.status !== RequestStatus.SUBMITTED) return null;
+
+      await this.requestsService.applyStatusTransition(tx, request.id, RequestStatus.SUBMITTED, RequestStatus.UNDER_REVIEW, {
+        ...actor,
+        notes: 'Auto-dispatch: confidently classified by the WhatsApp keyword rules',
+      });
+      await this.requestsService.applyStatusTransition(tx, request.id, RequestStatus.UNDER_REVIEW, RequestStatus.QUOTATION_REQUIRED, actor);
+
+      const quotationRequest = await tx.quotationRequest.create({
+        data: {
+          maintenanceRequestId: request.id,
+          serviceProviderId,
+          status: QuotationRequestStatus.ACCEPTED,
+          invitedByUserId: request.propertyManagerId,
+          respondedAt: new Date(),
+        },
+      });
+
+      await this.requestsService.applyStatusTransition(tx, request.id, RequestStatus.QUOTATION_REQUIRED, RequestStatus.QUOTATION_REQUESTED, {
+        ...actor,
+        notes: 'Auto-invited the provider at its standard rate for this category',
+      });
+
+      const quotationNumber = `${request.requestNumber}-Q1-AUTO`;
+      const quotation = await tx.quotation.create({
+        data: {
+          quotationNumber,
+          quotationRequestId: quotationRequest.id,
+          maintenanceRequestId: request.id,
+          serviceProviderId,
+          version: 1,
+          labourCost: standardRateAmount,
+          subtotal: totals.subtotal,
+          vatPercentage: totals.vatPercentage,
+          vatAmount: totals.vatAmount,
+          totalAmount: totals.totalAmount,
+          providerNotes: "Auto-generated at the provider's pre-agreed standard rate for this category",
+          status: QuotationStatus.UNDER_REVIEW,
+          submittedAt: new Date(),
+        },
+      });
+
+      await this.requestsService.applyStatusTransition(tx, request.id, RequestStatus.QUOTATION_REQUESTED, RequestStatus.QUOTATION_RECEIVED, {
+        ...actor,
+        notes: `Quotation ${quotationNumber} auto-generated at standard rate`,
+      });
+      await this.requestsService.applyStatusTransition(tx, request.id, RequestStatus.QUOTATION_RECEIVED, RequestStatus.AWAITING_APPROVAL, {
+        ...actor,
+        notes: `Routed to ${policy.approverRoleKey} (band ${policy.minAmount ?? 0}-${policy.maxAmount ?? '∞'})`,
+      });
+
+      await tx.quotationApproval.create({
+        data: {
+          quotationId: quotation.id,
+          approvalPolicyId: policy.id,
+          level: 1,
+          status: QuotationApprovalStatus.APPROVED,
+          decidedAt: new Date(),
+          comments: 'Auto-approved (within policy band, auto-dispatched)',
+        },
+      });
+
+      await this.finalizeApproval(
+        tx,
+        { id: quotation.id, maintenanceRequestId: request.id, serviceProviderId },
+        { requestNumber: request.requestNumber },
+        actor,
+        true,
+      );
+
+      return { workOrderId: '', quotationId: quotation.id };
+    });
+    if (!result) return null;
+
+    const workOrder = await this.prisma.workOrder.findUniqueOrThrow({ where: { maintenanceRequestId: request.id } });
+
+    await this.audit.log({
+      userId: null,
+      organizationId: request.organizationId,
+      action: 'quotation.auto_dispatch',
+      entityType: 'maintenance_request',
+      entityId: request.id,
+      newValue: { quotationId: result.quotationId, serviceProviderId, standardRateAmount },
+      ipAddress: null,
+      sourceApp: SourceApp.WHATSAPP,
+    });
+
+    return { workOrderId: workOrder.id, quotationId: result.quotationId };
   }
 }
