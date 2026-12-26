@@ -42,10 +42,11 @@ quotation, the same schedule and the same audit trail, from first message to res
 | [Phase 4 — Quotations & Approvals](./docs/operations/sprint-plan.md#phase-4--quotations--approvals-sprint-5) | 🟢 Done | High | 5 / 5 |
 | [Phase 5 — Scheduling & Work Orders](./docs/operations/sprint-plan.md#phase-5--scheduling--work-orders-sprint-6-7) | 🟢 Done | High | 4 / 4 |
 | [WhatsApp Clear-Request Auto-Dispatch](./docs/integrations/whatsapp-intake.md) | 🟢 Done | Medium | 5 / 5 |
-| [Phase 6 — SLA & Notifications](./docs/operations/sprint-plan.md#phase-6--sla--notifications-sprint-8) | 🟣 To Do | Medium | 0 / 2 |
-| [Phase 7 — Contracts, Invoices, Reports](./docs/operations/sprint-plan.md#phase-7--contracts-invoices-reports-sprint-9) | 🟣 To Do | Medium | 0 / 3 |
+| [Phase 6 — SLA & Notifications](./docs/operations/sprint-plan.md#phase-6--sla--notifications-sprint-8) | 🟢 Done | Medium | 2 / 2 |
+| [Phase 7 — Contracts, Invoices, Reports](./docs/operations/sprint-plan.md#phase-7--contracts-invoices-reports-sprint-9) | 🟢 Done | Medium | 3 / 3 |
 | [Phase 8 — Pilot Readiness](./docs/operations/sprint-plan.md#phase-8--pilot-readiness-sprint-10) | 🟣 To Do | High | 0 / 5 |
 <!-- PROGRESS:TABLE:END -->
+Status lives in `progress.json`. The table above is generated from it — do not edit it by hand; run `node scripts/generate-progress-readme.mjs` after changing `progress.json`.
 Status lives in `progress.json`. The table above is generated from it — do not edit it by hand; run `node scripts/generate-progress-readme.mjs` after changing `progress.json`.
 
 ## Monorepo layout

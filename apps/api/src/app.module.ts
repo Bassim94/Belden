@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import configuration from './config/configuration';
@@ -24,6 +25,11 @@ import { AttachmentsModule } from './modules/attachments/attachments.module';
 import { WhatsappIntakeModule } from './modules/whatsapp-intake/whatsapp-intake.module';
 import { ServiceCategoriesModule } from './modules/service-categories/service-categories.module';
 import { OccupanciesModule } from './modules/occupancies/occupancies.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { SlaModule } from './modules/sla/sla.module';
+import { ContractsModule } from './modules/contracts/contracts.module';
+import { InvoicesModule } from './modules/invoices/invoices.module';
+import { ReportsModule } from './modules/reports/reports.module';
 
 @Module({
   imports: [
@@ -32,6 +38,7 @@ import { OccupanciesModule } from './modules/occupancies/occupancies.module';
       load: [configuration],
       validate: validateEnv,
     }),
+    ScheduleModule.forRoot(),
     LoggerModule.forRootAsync({
       useFactory: () => ({
         pinoHttp: {
@@ -62,6 +69,11 @@ import { OccupanciesModule } from './modules/occupancies/occupancies.module';
     WhatsappIntakeModule,
     ServiceCategoriesModule,
     OccupanciesModule,
+    NotificationsModule,
+    SlaModule,
+    ContractsModule,
+    InvoicesModule,
+    ReportsModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },

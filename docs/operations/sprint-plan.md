@@ -85,3 +85,42 @@ real browser via Playwright — login, list, status transition, file upload all 
 working), and a best-effort resident-mobile wiring (unverified — no Flutter SDK in this
 environment). An animated architecture diagram of the whole flow is at
 [docs/diagrams/whatsapp-ticket-lifecycle](../diagrams/whatsapp-ticket-lifecycle/whatsapp-ticket-lifecycle.svg).
+
+## Follow-on session's delivery (Phase 6 + Phase 7)
+A later session delivered Phase 6 and Phase 7 in full against the data model Phase 1 had
+already built (every `SlaPolicy`/`Escalation`/`Notification`/`Contract`/`Invoice` table from the
+catalogue already existed — this was purely the service/controller/business-logic layer on top).
+
+**Phase 6 — `SlaModule` + `NotificationsModule`.** SLA policies resolve by most-specific scope
+match (contract > building > property manager > service category > org-wide default, with an
+optional priority filter); `RequestsService.applyStatusTransition` and request creation call into
+the SLA engine and a generic resident-facing notification, both best-effort/fail-open so a bug in
+either can never block the core status-transition flow they hook into. The engine actively times
+and enforces two stages — `response` (until the first status change) and `resolution` (until a
+terminal status) — while the policy model and its DTO still carry every granular per-stage field
+the brief lists (quotation request/received/approval, provider assignment, scheduling, arrival,
+closure) for a future session to wire up; this is a deliberate, labeled scope cut, not an
+oversight. A `@Cron`-scheduled sweep (also manually triggerable) raises warnings/breaches once per
+stage, opens an `Escalation` and notifies Belden ops agents on breach. Notifications render from a
+`NotificationTemplate` (falling back to a generic message when none is configured); only the
+`IN_APP` channel is actually delivered (queryable via the inbox endpoints) — `EMAIL`/`PUSH`/`SMS`/
+`WHATSAPP` are simulated with a log line, mirroring the WhatsApp-intake module's own existing
+no-real-outbound-send precedent rather than inventing a new shortcut.
+
+**Phase 7 — `ContractsModule`, `InvoicesModule`, `ReportsModule`.** Contracts carry a
+DRAFT → ACTIVE → EXPIRING → EXPIRED/TERMINATED lifecycle (TERMINATED reachable from any
+non-terminal state) and a daily expiry sweep that flags contracts nearing their renewal date and
+notifies the contract owner. Invoices are submitted directly by a provider against a
+COMPLETED/CLOSED work order (one invoice per work order, computed at a flat 15% VAT — the same
+rate `QuotationsService` already uses), approved/rejected, paid via one or more recorded
+`Payment` rows (recomputing `PARTIALLY_PAID`/`PAID`), and swept daily into `OVERDUE` past their due
+date. Reports ships the backend only: `GET /reports/summary` (requests-by-status, a rolling-window
+SLA compliance %, contracts expiring soon, open-invoice totals) and a CSV export of every visible
+request — no admin-web/property-manager-web/provider-web dashboard screens were built against it
+this round, the same way every other module's UI lagged its API by a session before this one.
+
+Covered by two new e2e suites (`sla-notifications.e2e-spec.ts`,
+`contracts-invoices-reports.e2e-spec.ts`), 17 tests, run clean twice in a row alongside the full
+existing 65-test suite. A default org-wide `SlaPolicy` and four `NotificationTemplate` rows
+(`REQUEST_STATUS_CHANGED`, `SLA_BREACH`, `CONTRACT_EXPIRING`, `INVOICE_OVERDUE`) were added to
+`prisma/seed.ts`.

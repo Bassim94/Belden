@@ -80,18 +80,18 @@
       "id": "phase-6",
       "title": "Phase 6 — SLA & Notifications",
       "link": "docs/operations/sprint-plan.md#phase-6--sla--notifications-sprint-8",
-      "status": "todo",
+      "status": "done",
       "priority": "Medium",
-      "requirementsDone": 0,
+      "requirementsDone": 2,
       "requirementsTotal": 2
     },
     {
       "id": "phase-7",
       "title": "Phase 7 — Contracts, Invoices, Reports",
       "link": "docs/operations/sprint-plan.md#phase-7--contracts-invoices-reports-sprint-9",
-      "status": "todo",
+      "status": "done",
       "priority": "Medium",
-      "requirementsDone": 0,
+      "requirementsDone": 3,
       "requirementsTotal": 3
     },
     {
