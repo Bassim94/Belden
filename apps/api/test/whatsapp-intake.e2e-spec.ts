@@ -44,6 +44,12 @@ describe('WhatsApp intake (e2e)', () => {
     });
   }
 
+  async function login(email: string, password = 'BeldenDev!2026'): Promise<string> {
+    const res = await request(app.getHttpServer()).post('/api/v1/auth/login/password').send({ email, password });
+    expect(res.status).toBe(200);
+    return res.body.accessToken as string;
+  }
+
   beforeAll(async () => {
     expect(verifyToken).toBeTruthy();
     expect(appSecret).toBeTruthy();
@@ -104,7 +110,10 @@ describe('WhatsApp intake (e2e)', () => {
     expect(await prisma.auditLog.count({ where: { action: 'whatsapp.unrecognized_sender' } })).toBe(auditBefore + 1);
   });
 
-  it('creates a correctly-classified request for the seeded resident phone number', async () => {
+  it('creates a correctly-classified, auto-dispatched request for the seeded resident phone number', async () => {
+    // ELECTRICAL is the one category a seeded provider has opted into auto-dispatch for (a
+    // configured ProviderCategory.standardRateAmount) — see the next describe block for the
+    // full chain this triggers. Here we only check the request + classification themselves.
     const before = await prisma.maintenanceRequest.count();
 
     const body = textMessagePayload(
@@ -128,6 +137,89 @@ describe('WhatsApp intake (e2e)', () => {
     expect(created.serviceCategory.key).toBe('ELECTRICAL');
     expect(created.priority).toBe('URGENT');
     expect(created.contactPhone).toBe('+966500000001');
+    // Auto-dispatch ran synchronously and drove this all the way to a proposed visit time,
+    // with only the resident's own confirmation left (see the describe block below).
+    expect(created.status).toBe('VISIT_PROPOSED');
+  });
+
+  it('leaves an unclear (fallback-classified) request on the normal manual-triage path', async () => {
+    // No ServiceCategory other than ELECTRICAL has any ProviderCategory at all in the seed, so
+    // a GENERAL-fallback message (no keyword matched) must never attempt auto-dispatch.
+    const body = textMessagePayload('966500000001', 'asdkjhasd something is wrong please send someone');
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/integrations/whatsapp/webhook')
+      .set('Content-Type', 'application/json')
+      .set('X-Hub-Signature-256', sign(body))
+      .send(body);
+    expect(res.status).toBe(201);
+
+    const created = await prisma.maintenanceRequest.findFirstOrThrow({
+      where: { source: 'WHATSAPP' },
+      orderBy: { createdAt: 'desc' },
+      include: { serviceCategory: true },
+    });
+    expect(created.serviceCategory.key).toBe('GENERAL');
     expect(created.status).toBe('SUBMITTED');
+  });
+
+  describe('auto-dispatch chain (clear WhatsApp request -> technician, no ops click)', () => {
+    let residentToken: string;
+
+    beforeAll(async () => {
+      residentToken = await login('resident@belden.example');
+    });
+
+    it('auto-quotes, auto-approves, creates the work order, and proposes a visit with no human in the loop', async () => {
+      const body = textMessagePayload(
+        '966500000001',
+        'No power in the kitchen outlet, breaker keeps tripping, electric fault',
+      );
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/integrations/whatsapp/webhook')
+        .set('Content-Type', 'application/json')
+        .set('X-Hub-Signature-256', sign(body))
+        .send(body);
+      expect(res.status).toBe(201);
+
+      const created = await prisma.maintenanceRequest.findFirstOrThrow({
+        where: { source: 'WHATSAPP', serviceCategory: { key: 'ELECTRICAL' } },
+        orderBy: { createdAt: 'desc' },
+      });
+      expect(created.status).toBe('VISIT_PROPOSED');
+
+      const quotation = await prisma.quotation.findFirstOrThrow({ where: { maintenanceRequestId: created.id } });
+      expect(quotation.status).toBe('APPROVED');
+      expect(quotation.labourCost).toBe(20_000);
+      expect(quotation.totalAmount).toBe(23_000); // 20,000 + 15% VAT
+
+      const workOrder = await prisma.workOrder.findUniqueOrThrow({ where: { maintenanceRequestId: created.id } });
+      expect(workOrder.autoDispatched).toBe(true);
+      expect(workOrder.status).toBe('CREATED');
+      expect(workOrder.technicianId).toBeNull();
+
+      const appointment = await prisma.appointment.findFirstOrThrow({ where: { maintenanceRequestId: created.id } });
+      expect(appointment.status).toBe('PM_CONFIRMED');
+
+      // The resident confirms their own visit time — the one step that stays manual.
+      const confirm = await request(app.getHttpServer())
+        .post(`/api/v1/appointments/${appointment.id}/confirm`)
+        .set('Authorization', `Bearer ${residentToken}`);
+      expect(confirm.status).toBe(201);
+      expect(confirm.body.status).toBe('CONFIRMED');
+
+      // Confirming was the only click needed — the technician is now assigned automatically.
+      const dispatchedWorkOrder = await prisma.workOrder.findUniqueOrThrow({ where: { id: workOrder.id } });
+      expect(dispatchedWorkOrder.status).toBe('TECHNICIAN_ASSIGNED');
+      expect(dispatchedWorkOrder.technicianId).not.toBeNull();
+
+      const finalRequest = await prisma.maintenanceRequest.findUniqueOrThrow({ where: { id: created.id } });
+      expect(finalRequest.status).toBe('TECHNICIAN_ASSIGNED');
+
+      // The default auto-proposed slot is deterministic ("tomorrow 10:00 UTC"), so a CONFIRMED
+      // appointment left behind here would make the technician-conflict check reject the very
+      // same slot on a same-day re-run — delete it so the suite stays repeatable, exactly like
+      // work-orders.e2e-spec.ts's randomized dates avoid the same class of collision.
+      await prisma.appointment.delete({ where: { id: appointment.id } });
+    });
   });
 });

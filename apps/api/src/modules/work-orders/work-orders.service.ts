@@ -135,6 +135,7 @@ export class WorkOrdersService {
     quotation: { id: string; serviceProviderId: string },
     request: { id: string; requestNumber: string },
     actor: Actor,
+    autoDispatched = false,
   ) {
     const workOrder = await tx.workOrder.create({
       data: {
@@ -142,6 +143,7 @@ export class WorkOrdersService {
         maintenanceRequestId: request.id,
         quotationId: quotation.id,
         serviceProviderId: quotation.serviceProviderId,
+        autoDispatched,
       },
     });
 
@@ -206,21 +208,12 @@ export class WorkOrdersService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      const result = await tx.workOrder.updateMany({
-        where: { id: workOrderId, status: { in: [WorkOrderStatus.CREATED, WorkOrderStatus.SCHEDULED] } },
-        data: { technicianId: technician.id, status: WorkOrderStatus.TECHNICIAN_ASSIGNED },
+      await this.assignTechnicianWrite(tx, workOrderId, workOrder.maintenanceRequestId, technician.id, {
+        userId: principal.userId,
+        role: principal.roles[0]?.roleKey ?? 'UNKNOWN',
+        sourceApp,
+        ipAddress,
       });
-      if (result.count === 0) {
-        throw new ConflictException('This work order was already updated by another action');
-      }
-
-      await this.requestsService.applyStatusTransition(
-        tx,
-        workOrder.maintenanceRequestId,
-        RequestStatus.VISIT_SCHEDULED,
-        RequestStatus.TECHNICIAN_ASSIGNED,
-        { userId: principal.userId, role: principal.roles[0]?.roleKey ?? 'UNKNOWN', sourceApp, ipAddress },
-      );
     });
 
     await this.audit.log({
@@ -235,6 +228,100 @@ export class WorkOrdersService {
     });
 
     return this.loadVisible(principal, workOrderId);
+  }
+
+  /** Shared write path for assigning a technician — used by the manual endpoint above and by
+   *  the auto-dispatch path below, so both go through the exact same status writes. */
+  private async assignTechnicianWrite(
+    tx: Prisma.TransactionClient,
+    workOrderId: string,
+    maintenanceRequestId: string,
+    technicianId: string,
+    actor: Actor,
+  ) {
+    const result = await tx.workOrder.updateMany({
+      where: { id: workOrderId, status: { in: [WorkOrderStatus.CREATED, WorkOrderStatus.SCHEDULED] } },
+      data: { technicianId, status: WorkOrderStatus.TECHNICIAN_ASSIGNED },
+    });
+    if (result.count === 0) {
+      throw new ConflictException('This work order was already updated by another action');
+    }
+
+    await this.requestsService.applyStatusTransition(
+      tx,
+      maintenanceRequestId,
+      RequestStatus.VISIT_SCHEDULED,
+      RequestStatus.TECHNICIAN_ASSIGNED,
+      actor,
+    );
+  }
+
+  /** Among a provider's ACTIVE technicians, the one with the fewest open (non-terminal) work
+   *  orders, excluding any whose own CONFIRMED appointment overlaps this visit's window. */
+  private async pickLeastBusyTechnician(
+    tx: Prisma.TransactionClient,
+    serviceProviderId: string,
+    confirmedWindow: { proposedStart: Date; proposedEnd: Date },
+  ) {
+    const technicians = await tx.technician.findMany({
+      where: { serviceProviderId, status: 'ACTIVE', deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    let best: (typeof technicians)[number] | null = null;
+    let bestOpenCount = Infinity;
+    for (const technician of technicians) {
+      const conflict = await tx.workOrder.findFirst({
+        where: {
+          technicianId: technician.id,
+          request: {
+            appointments: {
+              some: {
+                status: AppointmentStatus.CONFIRMED,
+                proposedStart: { lt: confirmedWindow.proposedEnd },
+                proposedEnd: { gt: confirmedWindow.proposedStart },
+              },
+            },
+          },
+        },
+      });
+      if (conflict) continue;
+
+      const openCount = await tx.workOrder.count({
+        where: {
+          technicianId: technician.id,
+          status: { notIn: [WorkOrderStatus.COMPLETED, WorkOrderStatus.CLOSED, WorkOrderStatus.CANCELLED] },
+        },
+      });
+      if (openCount < bestOpenCount) {
+        best = technician;
+        bestOpenCount = openCount;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Auto-dispatch's final step: once the resident confirms a visit time (the one thing we can't
+   * do on their behalf), assign a technician immediately with no ops click — but only for work
+   * orders that came from the auto-dispatch path and don't already have one. Called from inside
+   * AppointmentsService.confirmAppointment's own transaction, right after the appointment flips
+   * to CONFIRMED. Silently does nothing if no ACTIVE technician is available or all conflict —
+   * ops can still assign one manually, exactly as the request-status matrix already allows.
+   */
+  async autoAssignTechnicianIfEligible(
+    tx: Prisma.TransactionClient,
+    maintenanceRequestId: string,
+    confirmedWindow: { proposedStart: Date; proposedEnd: Date },
+    actor: Actor,
+  ): Promise<void> {
+    const workOrder = await tx.workOrder.findUnique({ where: { maintenanceRequestId } });
+    if (!workOrder || !workOrder.autoDispatched || workOrder.technicianId) return;
+
+    const technician = await this.pickLeastBusyTechnician(tx, workOrder.serviceProviderId, confirmedWindow);
+    if (!technician) return;
+
+    await this.assignTechnicianWrite(tx, workOrder.id, maintenanceRequestId, technician.id, actor);
   }
 
   async changeStatus(
