@@ -1,0 +1,107 @@
+{
+  "vision": "Belden is the single digital system of record for property maintenance in Saudi Arabia: a resident reports a problem — by app or by WhatsApp — and Belden operations, the property manager, the maintenance provider and the technician all work from the same ticket, the same quotation, the same schedule and the same audit trail, from first message to resident sign-off.",
+  "goals": [
+    "Residents can raise a maintenance request in under a minute, from the resident app or by messaging WhatsApp directly — no account setup, no phone call.",
+    "Every request carries one auditable status history — submission, classification, quotation, approval, scheduling, dispatch, completion — enforced by a single status-transition matrix, never bypassed.",
+    "Routine, clearly-classified requests reach a scheduled technician visit automatically, at a pre-agreed rate, with no manual ops click — while anything ambiguous or above policy still gets a human decision.",
+    "Property managers and Belden ops approve spend through policy-driven bands (auto-approve below a threshold, escalate above it) instead of ad hoc sign-off.",
+    "Every module (requests, quotations, scheduling, work orders) is tenant-scoped, role-guarded and independently testable, so the platform can keep growing without re-litigating the data model."
+  ],
+  "statusLegend": {
+    "done": "🟢 Done",
+    "in_progress": "🟡 In Progress",
+    "todo": "🟣 To Do"
+  },
+  "tasks": [
+    {
+      "id": "phase-0",
+      "title": "Phase 0 — Business Analysis & Architecture",
+      "link": "docs/architecture/00-overview.md",
+      "status": "done",
+      "priority": "High",
+      "requirementsDone": 6,
+      "requirementsTotal": 6
+    },
+    {
+      "id": "phase-1",
+      "title": "Phase 1 — Monorepo & API Foundation",
+      "link": "docs/operations/sprint-plan.md#phase-1--foundation-sprint-1",
+      "status": "done",
+      "priority": "High",
+      "requirementsDone": 5,
+      "requirementsTotal": 5
+    },
+    {
+      "id": "phase-2",
+      "title": "Phase 2 — Auth, Users & Core Setup",
+      "link": "docs/operations/sprint-plan.md#phase-2--auth--core-setup-sprint-2",
+      "status": "done",
+      "priority": "High",
+      "requirementsDone": 4,
+      "requirementsTotal": 4
+    },
+    {
+      "id": "phase-3",
+      "title": "Phase 3 — Maintenance Requests & WhatsApp Intake",
+      "link": "docs/integrations/whatsapp-intake.md",
+      "status": "done",
+      "priority": "High",
+      "requirementsDone": 6,
+      "requirementsTotal": 6
+    },
+    {
+      "id": "phase-4",
+      "title": "Phase 4 — Quotations & Approvals",
+      "link": "docs/operations/sprint-plan.md#phase-4--quotations--approvals-sprint-5",
+      "status": "done",
+      "priority": "High",
+      "requirementsDone": 5,
+      "requirementsTotal": 5
+    },
+    {
+      "id": "phase-5",
+      "title": "Phase 5 — Scheduling & Work Orders",
+      "link": "docs/operations/sprint-plan.md#phase-5--scheduling--work-orders-sprint-6-7",
+      "status": "done",
+      "priority": "High",
+      "requirementsDone": 4,
+      "requirementsTotal": 4
+    },
+    {
+      "id": "auto-dispatch",
+      "title": "WhatsApp Clear-Request Auto-Dispatch",
+      "link": "docs/integrations/whatsapp-intake.md",
+      "status": "done",
+      "priority": "Medium",
+      "requirementsDone": 5,
+      "requirementsTotal": 5
+    },
+    {
+      "id": "phase-6",
+      "title": "Phase 6 — SLA & Notifications",
+      "link": "docs/operations/sprint-plan.md#phase-6--sla--notifications-sprint-8",
+      "status": "todo",
+      "priority": "Medium",
+      "requirementsDone": 0,
+      "requirementsTotal": 2
+    },
+    {
+      "id": "phase-7",
+      "title": "Phase 7 — Contracts, Invoices, Reports",
+      "link": "docs/operations/sprint-plan.md#phase-7--contracts-invoices-reports-sprint-9",
+      "status": "todo",
+      "priority": "Medium",
+      "requirementsDone": 0,
+      "requirementsTotal": 3
+    },
+    {
+      "id": "phase-8",
+      "title": "Phase 8 — Pilot Readiness",
+      "link": "docs/operations/sprint-plan.md#phase-8--pilot-readiness-sprint-10",
+      "status": "todo",
+      "priority": "High",
+      "requirementsDone": 0,
+      "requirementsTotal": 5
+    }
+  ]
+}
